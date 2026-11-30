@@ -61,6 +61,7 @@ final class ChatViewModel: ObservableObject {
     private var typingFlag = false
     private var typingIdle: Task<Void, Never>?
     private var started = false
+    private var lastIdentityPut: (name: String, color: ChatColor)?
     private let initial: ChatPresence
 
     init(roomKey: String? = UserDefaults.standard.string(forKey: "roomKey")) {
@@ -102,6 +103,9 @@ final class ChatViewModel: ObservableObject {
             self.refreshWorkspace()
             self.refreshPeople()
             self.loading = false
+            // A clash that is already there when we join has been skipped above, while loading:
+            // check once more now, as the JS example's effect does when `loading` flips.
+            self.resolveIdentityClash()
             self.refreshStatus()
             await self.attachChannel(self.openId)
         } catch {
@@ -159,6 +163,10 @@ final class ChatViewModel: ObservableObject {
         let others = self.rawPeople.filter { $0.userId != self.me.userId }
         let next = resolveIdentity(self.me, others)
         guard next.name != self.me.name || next.color != self.me.color else { return }
+        // Skip a put that repeats the last one, so a presence row that keeps the clash alive (a
+        // duplicate `userId`, say) cannot make this client write on every event.
+        guard self.lastIdentityPut?.name != next.name || self.lastIdentityPut?.color != next.color else { return }
+        self.lastIdentityPut = (next.name, next.color)
         self.setPresence(["name": next.name, "color": next.color.rawValue])
     }
 
