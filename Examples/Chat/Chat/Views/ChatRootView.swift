@@ -90,6 +90,21 @@ struct ChatRootView: View {
                     .foregroundStyle(.red)
                     .padding(.vertical, 4)
             }
+            if let error = self.viewModel.channelError {
+                HStack {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .accessibilityIdentifier("chat.channelError")
+                    if !self.viewModel.channelReady {
+                        Button("Try again") { Task { await self.viewModel.retryChannel() } }
+                            .font(.footnote)
+                            .disabled(self.viewModel.switching)
+                            .accessibilityIdentifier("chat.retryChannel")
+                    }
+                }
+                .padding(.vertical, 4)
+            }
             let here = self.viewModel.people.filter { $0.channelId == self.viewModel.openId }
             Text(here.count == 1 ? "1 here now" : "\(here.count) here now")
                 .font(.footnote)

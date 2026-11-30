@@ -45,8 +45,14 @@ final class ChatViewModel: ObservableObject {
     @Published private(set) var switching = false
     @Published private(set) var channelReady = false
     @Published private(set) var switchFailed = false
+    /// Set when a channel could not be opened. Not fatal: `channelReady` says whether a channel
+    /// is open, and the user can retry or pick another channel.
+    @Published private(set) var channelError: String?
     /// Ids written while offline whose changes are not pushed yet.
     @Published private(set) var pendingIds = Set<String>()
+    /// The channel document key each pending id was written to, so a check of one document
+    /// clears only its own marks.
+    private var pendingOwner = [String: String]()
 
     let prefix: String
     private let client = Client(Constant.serverAddress)
@@ -107,7 +113,9 @@ final class ChatViewModel: ObservableObject {
             // check once more now, as the JS example's effect does when `loading` flips.
             self.resolveIdentityClash()
             self.refreshStatus()
-            await self.attachChannel(self.openId)
+            if !(await self.attachChannel(self.openId)) {
+                self.channelError = "Couldn't open #\(self.openId)."
+            }
         } catch {
             self.errorMessage = "Couldn't reach the Yorkie server at \(Constant.serverAddress). Check that it's running, then relaunch."
             self.status = .error
@@ -181,16 +189,40 @@ final class ChatViewModel: ObservableObject {
     // MARK: - Channels
 
     func openChannel(_ channelId: String) async {
-        guard channelId != self.openId, !self.switching, !self.offline, self.channelReady else { return }
+        // After a failed open there is no channel (`channelReady` is false): any channel, the
+        // failed one included, may be picked, which is the retry.
+        let recovering = !self.channelReady && self.channelError != nil
+        guard !self.switching, !self.offline, self.channelReady || recovering else { return }
+        guard channelId != self.openId || recovering else { return }
         self.switching = true
         defer { self.switching = false }
+        let previous = self.openId
         self.stopTypingTimer()
         self.typingFlag = false
         self.setPresence(["channelId": channelId, "typing": false])
         await self.detachChannel()
+        self.channelError = nil
         self.openId = channelId
         self.messages = []
-        await self.attachChannel(channelId)
+        if await self.attachChannel(channelId) { return }
+        // Opening failed: go back to the channel we left if it can be had again, and say so.
+        // Otherwise stay without a channel; the error offers a retry.
+        guard previous != channelId else {
+            self.channelError = "Couldn't open #\(channelId)."
+            return
+        }
+        self.openId = previous
+        self.setPresence(["channelId": previous])
+        if await self.attachChannel(previous) {
+            self.channelError = "Couldn't open #\(channelId). You are back in #\(previous)."
+        } else {
+            self.channelError = "Couldn't open #\(channelId) or #\(previous)."
+        }
+    }
+
+    /// Tries again to open the channel that failed to open.
+    func retryChannel() async {
+        await self.openChannel(self.openId)
     }
 
     private func detachChannel() async {
@@ -215,7 +247,7 @@ final class ChatViewModel: ObservableObject {
         }
     }
 
-    private func attachChannel(_ channelId: String) async {
+    private func attachChannel(_ channelId: String) async -> Bool {
         let key = channelKey(self.prefix, channelId)
         let doc: Document
         do {
@@ -235,13 +267,12 @@ final class ChatViewModel: ObservableObject {
             }
         } catch {
             log.error("Could not open #\(channelId, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            self.errorMessage = "Couldn't open #\(channelId)."
-            self.status = .error
-            return
+            return false
         }
         self.channelDoc = doc
         self.refreshMessages(of: doc)
         self.channelReady = true
+        return true
     }
 
     private func refreshMessages(of doc: Document) {
@@ -257,40 +288,51 @@ final class ChatViewModel: ObservableObject {
         Reply(id: newId(), userId: self.me.userId, name: self.me.name, color: self.me.color, text: "", at: isoString(Date()))
     }
 
-    private func wrote(_ id: String) {
-        if self.offlineFlag { self.pendingIds.insert(id) }
+    private func wrote(_ id: String, in doc: Document) {
+        guard self.offlineFlag else { return }
+        self.pendingIds.insert(id)
+        self.pendingOwner[id] = doc.getKey()
     }
 
-    private func write(_ doc: Document, _ change: (JSONObject) -> Void) {
+    /// Whether the document accepted the update.
+    private func write(_ doc: Document, _ change: (JSONObject) -> Void) -> Bool {
         do {
             try doc.update { root, _ in change(root) }
+            return true
         } catch {
             log.error("Could not write to #\(doc.getKey(), privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 
-    func send(_ text: String) {
-        guard let doc = self.channelDoc, self.channelReady, let clean = cleanText(text) else { return }
+    /// Returns whether the message was accepted; the composer keeps the draft when it was not.
+    @discardableResult
+    func send(_ text: String) -> Bool {
+        guard let doc = self.channelDoc, self.channelReady, let clean = cleanText(text) else { return false }
         var message = self.author
         message.text = clean
-        self.write(doc) { root in addMessage(root, message) }
-        self.wrote(message.id)
+        guard self.write(doc, { root in addMessage(root, message) }) else { return false }
+        self.wrote(message.id, in: doc)
         self.refreshMessages(of: doc)
+        return true
     }
 
-    func reply(to messageId: String, _ text: String) {
-        guard let doc = self.channelDoc, self.channelReady, let clean = cleanText(text) else { return }
+    /// Returns whether the reply was accepted; the composer keeps the draft when it was not.
+    @discardableResult
+    func reply(to messageId: String, _ text: String) -> Bool {
+        guard let doc = self.channelDoc, self.channelReady, let clean = cleanText(text) else { return false }
         var reply = self.author
         reply.text = clean
-        self.write(doc) { root in addReply(root, messageId: messageId, reply) }
-        self.wrote(reply.id)
+        guard self.write(doc, { root in addReply(root, messageId: messageId, reply) }) else { return false }
+        self.wrote(reply.id, in: doc)
         self.refreshMessages(of: doc)
+        return true
     }
 
     func react(to messageId: String, _ emoji: String) {
         guard let doc = self.channelDoc, self.channelReady else { return }
         let userId = self.me.userId
-        self.write(doc) { root in toggleReaction(root, messageId: messageId, emoji: emoji, userId: userId) }
+        _ = self.write(doc) { root in toggleReaction(root, messageId: messageId, emoji: emoji, userId: userId) }
         self.refreshMessages(of: doc)
     }
 
@@ -345,7 +387,13 @@ final class ChatViewModel: ObservableObject {
                 self.stopTypingTimer()
                 self.typingFlag = false
                 self.setPresence(["typing": false])
-                _ = try await self.client.sync(workspace)
+                // Best effort: this only lets the others hear "stopped typing". When the server
+                // cannot be reached, going offline must still work, so a failure is only logged.
+                do {
+                    _ = try await self.client.sync(workspace)
+                } catch {
+                    log.error("Could not flush before going offline: \(error.localizedDescription, privacy: .public)")
+                }
                 try self.client.changeSyncMode(channel, .manual)
                 try self.client.changeSyncMode(workspace, .manual)
                 self.offline = true
@@ -379,9 +427,7 @@ final class ChatViewModel: ObservableObject {
             } catch {
                 log.error("Could not sync after going online: \(error.localizedDescription, privacy: .public)")
             }
-            if pushed, !(await channel.hasLocalChanges()) {
-                self.pendingIds = []
-            }
+            if pushed { await self.clearPending(of: channel) }
             self.refreshPeople()
         }
         self.publishPeople()
@@ -403,8 +449,19 @@ final class ChatViewModel: ObservableObject {
     /// later than the switch when the server is slow.
     private func channelSynced() {
         guard !self.offline, !self.offlineFlag, !self.pendingIds.isEmpty, let doc = self.channelDoc else { return }
-        Task { [weak self] in
-            if await !doc.hasLocalChanges() { self?.pendingIds = [] }
+        Task { [weak self] in await self?.clearPending(of: doc) }
+    }
+
+    /// Takes the marks off the ids written to `doc` once it has nothing left to push. Only the
+    /// marks present before the check are cleared: one added during the await belongs to a
+    /// change the check did not see.
+    private func clearPending(of doc: Document) async {
+        let key = doc.getKey()
+        let checked = self.pendingOwner.filter { $0.value == key }.map(\.key)
+        guard !checked.isEmpty, !(await doc.hasLocalChanges()) else { return }
+        for id in checked {
+            self.pendingIds.remove(id)
+            self.pendingOwner.removeValue(forKey: id)
         }
     }
 }

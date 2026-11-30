@@ -38,7 +38,7 @@ struct ChannelRailView: View {
                             }
                         }
                         .foregroundStyle(channel.id == self.viewModel.openId ? brandOrange : .primary)
-                        .disabled(self.viewModel.offline || self.viewModel.switching || !self.viewModel.channelReady)
+                        .disabled(self.viewModel.offline || self.viewModel.switching || (!self.viewModel.channelReady && self.viewModel.channelError == nil))
                         .accessibilityIdentifier("chat.channel.\(channel.id)")
                     }
                     if self.viewModel.offline {
