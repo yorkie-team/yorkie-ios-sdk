@@ -22,6 +22,7 @@ This file was reconstructed from the project's [GitHub Releases](https://github.
 
 - Make `Document.toJSON()` return valid JSON for any document: an apostrophe is no longer written as `\'`, other control characters are written as `\u00XX`, object keys are escaped, and a NaN or infinite Double is written as `null`. A text with `'` (for example "don't") could not be parsed by a JSON parser before in https://github.com/yorkie-team/yorkie-ios-sdk/pull/283
 - Stop `JSONArray.elements()` from ending at a counter, text or tree element, which it now yields as its wrapper (`JSONCounter`, `JSONText`, `JSONTree`), and stop plain iteration of a `JSONArray` from ending at a null element, which it now yields as `NSNull()`, so the elements after them are visited in https://github.com/yorkie-team/yorkie-ios-sdk/pull/283
+- A document attached again under a key the client attached before (and a restored document the server purged) now keeps its own presence (the iOS part of yorkie-team/yorkie-js-sdk#1568) in https://github.com/yorkie-team/yorkie-ios-sdk/pull/283
 - Skip a remote Increase that cannot apply, with a warning, instead of failing the pack in https://github.com/yorkie-team/yorkie-ios-sdk/pull/283
 - Apply a Double delta to a plain counter as the Go and JS SDKs do in https://github.com/yorkie-team/yorkie-ios-sdk/pull/283
 - Stop `JSONCounter.increase(value:)` from crashing on a NaN, infinite or out-of-range Double in https://github.com/yorkie-team/yorkie-ios-sdk/pull/283

@@ -781,4 +781,39 @@ final class PresenceSubscribeTests: XCTestCase {
 
         return try? JSONDecoder().decode(CRDTTreePosStruct.self, from: data)
     }
+
+    @MainActor
+    func test_should_keep_own_presence_when_reattaching_same_key_on_same_client() async throws {
+        let docKey = "\(self.description)-\(Date().description)".toDocKey
+
+        let c1 = Client(rpcAddress)
+        let c2 = Client(rpcAddress)
+        try await c1.activate()
+        try await c2.activate()
+
+        let peer = Document(key: docKey)
+        try await c2.attach(peer, ["name": "peer"])
+
+        let first = Document(key: docKey)
+        try await c1.attach(first, ["name": "a"])
+        try await c1.detach(first)
+
+        // The same key again, under the same client, with new initial presence.
+        let second = Document(key: docKey)
+        try await c1.attach(second, ["name": "b"])
+
+        XCTAssertEqual(second.getMyPresence()?["name"] as? String, "b")
+        XCTAssertTrue(second.getPresences().contains { $0.clientID == c1.getActorID() && $0.presence["name"] as? String == "b" })
+
+        // The re-seeded presence is a local change: one sync pushes it to a peer.
+        try await c1.sync()
+        try await c2.sync()
+        let seen = peer.getPresenceForTest(c1.getActorID()!)?["name"] as? String
+        XCTAssertEqual(seen, "b")
+
+        try await c1.detach(second)
+        try await c2.detach(peer)
+        try await c1.deactivate()
+        try await c2.deactivate()
+    }
 }

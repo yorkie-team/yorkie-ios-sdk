@@ -775,7 +775,7 @@ public class Client {
             // the server never associated it with the live session.
             try assertSession()
 
-            try await self.applyAttachResponse(message, to: doc, disableGC: disableGC, resumed: resumed, ownsSession: ownsSession)
+            try await self.applyAttachResponse(message, to: doc, seed: .init(initialPresence, resolvedDisablePresence, resumed), disableGC: disableGC, ownsSession: ownsSession)
             // Dropping a resumed copy's purged state can suspend on the store, and a teardown that
             // finishes meanwhile must not find this attachment registered after it.
             try assertSession()
@@ -853,6 +853,20 @@ public class Client {
         }
     }
 
+    /// What `applyAttachResponse` needs to seed the presence again: the initial presence, whether the
+    /// request asked for presence to be off, and whether the document was restored from a store.
+    struct AttachPresenceSeed {
+        let initialPresence: InitialPresence
+        let requestedDisable: Bool
+        let resumed: Bool
+
+        init(_ initialPresence: InitialPresence, _ requestedDisable: Bool, _ resumed: Bool) {
+            self.initialPresence = initialPresence
+            self.requestedDisable = requestedDisable
+            self.resumed = resumed
+        }
+    }
+
     /// Applies a successful attach response to `doc`: the server's size limit and schema, the GC
     /// and presence settings it fixated, and its change pack.
     ///
@@ -860,16 +874,21 @@ public class Client {
     ///   - message: The attach response.
     ///   - doc: The document being attached.
     ///   - disableGC: Whether the attach opted out of GC.
-    ///   - resumed: Whether the attach resumes a restored copy, whose purged state is dropped first.
+    ///   - seed: The initial presence to put again if the response leaves the document without its
+    ///     own presence, whether the request disabled presence, and whether the attach resumes a
+    ///     restored copy (whose purged state is dropped first, and which is not seeded again unless
+    ///     it was purged).
     ///   - ownsSession: Whether the attach's session is still current, checked after the purge
     ///     path suspends.
     /// - Throws: `errDocumentRemoved` when the change pack removed the document, and
     ///   `errClientNotActivated` when the session was lost while the purge path suspended.
-    private func applyAttachResponse(_ message: Yorkie_V1_AttachDocumentResponse,
-                                     to doc: Document,
-                                     disableGC: Bool,
-                                     resumed: Bool,
-                                     ownsSession: @MainActor () -> Bool) async throws
+    ///
+    /// Internal, not private, so a unit test can feed it a hand-built attach response.
+    func applyAttachResponse(_ message: Yorkie_V1_AttachDocumentResponse,
+                             to doc: Document,
+                             seed: AttachPresenceSeed,
+                             disableGC: Bool,
+                             ownsSession: @MainActor () -> Bool) async throws
     {
         let maxSizePerDocument = message.maxSizePerDocument
         if maxSizePerDocument > 0 {
@@ -890,19 +909,41 @@ public class Client {
 
         let pack = try Converter.fromChangePack(message.changePack)
 
-        if resumed {
-            try await self.dropPurgedOfflineState(doc: doc,
-                                                  pack: pack,
-                                                  documentID: message.documentID,
-                                                  disableGC: disableGC,
-                                                  disablePresence: message.disablePresence,
-                                                  ownsSession: ownsSession)
+        var purged = false
+        if seed.resumed {
+            purged = try await self.dropPurgedOfflineState(doc: doc,
+                                                           pack: pack,
+                                                           documentID: message.documentID,
+                                                           disableGC: disableGC,
+                                                           disablePresence: message.disablePresence,
+                                                           ownsSession: ownsSession)
         }
 
         try doc.applyChangePack(pack)
         // Record the server-assigned document id so the next persisted envelope carries it
         // for the purge guard on a later restore.
         doc.setDocID(message.documentID)
+
+        // A key this client attached and detached before comes back with that session's own-actor
+        // history: its detach cleared the presence, and the attach response carries that Clear
+        // without the seed Put (the seed is already acknowledged by the same response). Applying
+        // it removes our own presence, and dropping the acknowledged seed leaves nothing to put it
+        // back. Seed it again as a local change that the next sync pushes.
+        //
+        // A restored document is left alone, as the first seed leaves it: the restore brought its
+        // presence back with it, and a re-put would add a spurious local change on every resume.
+        // One that was purged or re-anchored lost its state, presence included, so it is seeded.
+        let seedOwed = !seed.resumed || purged
+        if seedOwed, !seed.requestedDisable, !message.disablePresence, !doc.isPresenceDisabled(),
+           let actorID = doc.actorID, !doc.hasPresence(actorID)
+        {
+            // Best effort: the server has registered the attach, so a failure here must not fail it.
+            do {
+                try await self.seedInitialPresence(doc, seed.initialPresence, lease: nil)
+            } catch {
+                Logger.warning("[AD] c:\"\(self.key)\" d:\"\(doc.getKey())\" could not seed presence after the attach response: \(error)")
+            }
+        }
 
         if doc.status == .removed {
             throw YorkieError(code: .errDocumentRemoved, message: "\(doc) is removed.")
@@ -3040,18 +3081,20 @@ extension Client {
     ///   - ownsSession: Whether the attach's session is still current. Checked after the store
     ///     removal suspends; the document is already reset by then.
     /// - Throws: `errClientNotActivated` when the session was lost during the store removal.
+    /// - Returns: `true` when the state was purged and dropped, `false` when it was left as it is.
+    @discardableResult
     func dropPurgedOfflineState(doc: Document,
                                 pack: ChangePack,
                                 documentID: String,
                                 disableGC: Bool,
                                 disablePresence: Bool,
-                                ownsSession: @MainActor () -> Bool = { true }) async throws
+                                ownsSession: @MainActor () -> Bool = { true }) async throws -> Bool
     {
         let persistedDocID = doc.getDocID()
         let idChanged = persistedDocID.isEmpty == false && documentID != persistedDocID
         let seqRegressed = doc.checkpoint.getServerSeq() > 0 && pack.getCheckpoint().getServerSeq() == 0
         guard idChanged || seqRegressed else {
-            return
+            return false
         }
 
         Logger.warning("[AD] c:\"\(self.key)\" server purged d:\"\(doc.getKey())\" " +
@@ -3068,6 +3111,7 @@ extension Client {
         // A teardown that finished during the removal owns the document now, so the lost
         // session's attach response must not be applied to it.
         try self.assertOwnsSession(ownsSession, attaching: doc)
+        return true
     }
 
     /// Takes the session lease and restores any stored copy of `doc`, before its change pack
