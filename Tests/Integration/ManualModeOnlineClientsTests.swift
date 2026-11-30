@@ -38,13 +38,14 @@ final class ManualModeOnlineClientsTests: XCTestCase {
 
         let c1 = Client(rpcAddress)
         let c2 = Client(rpcAddress)
-        try await c1.activate()
-        try await c2.activate()
-        // Tear down even when an assertion below throws or the test is cut short.
+        // Register the teardown before activating, so a failure of the second activate() still
+        // cleans up the first client. Deactivating a client that never activated is harmless.
         addTeardownBlock {
             _ = try? await c1.deactivate()
             _ = try? await c2.deactivate()
         }
+        try await c1.activate()
+        try await c2.activate()
 
         let doc1 = Document(key: docKey)
         let doc2 = Document(key: docKey)
