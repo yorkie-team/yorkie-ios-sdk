@@ -234,6 +234,12 @@ final class ChatViewModel: ObservableObject {
         doc.unsubscribeSync()
         do {
             _ = try await self.client.detach(doc)
+            // The detach pushed this document's changes, so its "Not sent yet" marks are settled.
+            let key = doc.getKey()
+            for (id, owner) in self.pendingOwner where owner == key {
+                self.pendingIds.remove(id)
+                self.pendingOwner.removeValue(forKey: id)
+            }
         } catch {
             // The client still holds the document. Pause it, and take it back as it is when its
             // channel is opened again: a second attach of the same key would fail.
@@ -250,6 +256,7 @@ final class ChatViewModel: ObservableObject {
     private func attachChannel(_ channelId: String) async -> Bool {
         let key = channelKey(self.prefix, channelId)
         let doc: Document
+        var opening: Document?
         do {
             // A kept entry is always cleared; it is reused only if the client still holds it.
             if let kept = self.stillAttached.removeValue(forKey: key), self.client.has(key) {
@@ -258,6 +265,7 @@ final class ChatViewModel: ObservableObject {
             } else {
                 doc = Document(key: key)
             }
+            opening = doc
             // The callbacks take the document they are called with, not the one captured here,
             // so the document does not hold a reference to itself through its own callbacks.
             doc.subscribe("$") { [weak self] _, doc in self?.refreshMessages(of: doc) }
@@ -267,6 +275,14 @@ final class ChatViewModel: ObservableObject {
             }
         } catch {
             log.error("Could not open #\(channelId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            // The attach may have applied a snapshot before it failed: drop what it showed.
+            if let opening {
+                opening.unsubscribe("$")
+                opening.unsubscribeSync()
+                if opening.getKey() == channelKey(self.prefix, self.openId) {
+                    self.messages = []
+                }
+            }
             return false
         }
         self.channelDoc = doc
