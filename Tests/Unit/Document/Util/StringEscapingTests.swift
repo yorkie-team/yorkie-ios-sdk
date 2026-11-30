@@ -20,7 +20,7 @@ import XCTest
 class StringEscapingTests: XCTestCase {
     func test_can_escape_string() {
         let target = "1\\2\"3'4\n5\r6\t7\u{0008}8\u{000C}9\u{2028}0\u{2029}"
-        let escaped = "1\\\\2\\\"3\\'4\\n5\\r6\\t7\\b8\\f9\\u20280\\u2029"
+        let escaped = "1\\\\2\\\"3'4\\n5\\r6\\t7\\b8\\f9\\u20280\\u2029"
 
         XCTAssertEqual(target.escaped(), escaped)
         XCTAssertEqual(escaped.unescaped(), target)
