@@ -94,7 +94,7 @@ extension CRDTObject {
      */
     func toJSON() -> String {
         let value = self
-            .map { "\"\($0.key)\":\($0.value.toJSON())" }
+            .map { "\"\($0.key.escaped())\":\($0.value.toJSON())" }
             .joined(separator: ",")
         return "{\(value)}"
     }
@@ -109,7 +109,7 @@ extension CRDTObject {
                     return nil
                 }
 
-                return "\"\($0)\":\(node.toSortedJSON())"
+                return "\"\($0.escaped())\":\(node.toSortedJSON())"
             }
             .joined(separator: ",")
 

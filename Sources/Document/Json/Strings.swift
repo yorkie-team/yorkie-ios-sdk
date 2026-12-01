@@ -21,11 +21,11 @@ private enum JsonEscape {
     static let backSlash = "\\"
     static let escapedBackSlash = "\\\\"
 
-    /// Escaping based on JS-SDK
+    /// Escaping based on JS-SDK. Like JS, `'` is left alone; unlike JS, other control characters
+    /// are escaped as `\u00xx`, since JS emits them raw, which is not valid JSON.
     static let escapeSequences = [
         (original: JsonEscape.backSlash, escaped: JsonEscape.escapedBackSlash),
         (original: "\"", escaped: "\\\""),
-        (original: "'", escaped: "\\'"),
         (original: "\n", escaped: "\\n"),
         (original: "\r", escaped: "\\r"),
         (original: "\t", escaped: "\\t"),
@@ -38,11 +38,25 @@ private enum JsonEscape {
 
 extension String {
     func escaped() -> String {
-        return JsonEscape.escapeSequences.reduce(self) { string, seq in
+        let named = JsonEscape.escapeSequences.reduce(self) { string, seq in
             string.replacingOccurrences(of: seq.original, with: seq.escaped)
         }
+        guard named.unicodeScalars.contains(where: { $0.value < 0x20 }) else { return named }
+
+        // What is left below U+0020 has no short form: JSON only allows it as `\u00xx`.
+        var result = String.UnicodeScalarView()
+        for scalar in named.unicodeScalars {
+            if scalar.value < 0x20 {
+                result.append(contentsOf: String(format: "\\u%04x", scalar.value).unicodeScalars)
+            } else {
+                result.append(scalar)
+            }
+        }
+        return String(result)
     }
 
+    /// `unescaped` reverses `escaped()` for the short forms and `\\u2028` / `\\u2029`. It does
+    /// not decode `\u00xx`, and nothing in the SDK uses it: it exists for the tests.
     func unescaped() -> String {
         let target = self.replacingOccurrences(of: JsonEscape.escapedBackSlash, with: JsonEscape.tempPlaceHolder)
 

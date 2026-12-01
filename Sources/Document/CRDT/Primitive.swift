@@ -169,7 +169,8 @@ extension Primitive {
         case .integer(let value):
             return "\(value)"
         case .double(let value):
-            return "\(value)"
+            // JSON has no NaN or infinity; `JSON.stringify` writes `null` for both.
+            return value.isFinite ? "\(value)" : "null"
         case .string(let value):
             return "\"\(value.escaped())\""
         case .long(let value):

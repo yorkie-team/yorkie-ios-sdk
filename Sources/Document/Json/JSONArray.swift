@@ -229,6 +229,8 @@ public class JSONArray: CustomDebugStringConvertible {
         try self.moveLastInternal(createdAt: id)
     }
 
+    /// A null element gives `nil` here, but `NSNull()` when iterating: iteration needs a value
+    /// for it, because `nil` ends the loop.
     subscript(index: Int) -> Any? {
         guard let value = try? self.target.get(index: index) else {
             return nil
@@ -830,6 +832,7 @@ public class JSONArrayIterator: IteratorProtocol {
         }
     }
 
+    /// A null element is yielded as `NSNull()` (`subscript` gives `nil` for it).
     public func next() -> Any? {
         defer {
             self.iteratorNext += 1
@@ -839,8 +842,10 @@ public class JSONArrayIterator: IteratorProtocol {
             return nil
         }
 
+        // A null element is `NSNull()`, as `null` is in JS: returning `nil` would end the
+        // iteration at the first null and hide every element after it.
         let value = self.values[self.iteratorNext]
-        return ElementConverter.toJSONElement(from: value, context: self.context)
+        return ElementConverter.toJSONElement(from: value, context: self.context) ?? NSNull()
     }
 }
 
@@ -889,7 +894,11 @@ public class JSONArrayWrappedIterator: IteratorProtocol {
             return nil
         }
 
+        // Counters, Text and Tree have no wrapped form: fall back to their JSON wrapper, and give
+        // `NSNull()` for anything else, so that no element ends the iteration early.
         let value = self.values[self.iteratorNext]
         return ElementConverter.toWrappedElement(from: value, context: self.context)
+            ?? ElementConverter.toJSONElement(from: value, context: self.context)
+            ?? NSNull()
     }
 }

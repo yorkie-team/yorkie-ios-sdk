@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 This file was reconstructed from the project's [GitHub Releases](https://github.com/yorkie-team/yorkie-ios-sdk/releases).
 
+## [v0.7.29] - 2026-11-27
+
+> **Behavioural change — remote Increase.** A pulled change whose Increase carries a value that is not a primitive, or a delta the counter refuses (for example a string), is now skipped with a warning instead of failing the whole pack and holding the checkpoint, as the Go server and the JS SDK do. A local `update`, undo and redo still throw, and an Increase whose target is missing or is not a counter still fails for every source. A non-primitive value in a local `update` or undo now throws `errInvalidArgument` instead of `errUnexpected`.
+
+> **Behavioural change — Double counter delta.** A counter now applies a Double delta that a JS peer sends (for example `increase(1.5)`): it is truncated toward zero and wrapped at the counter width, as Go and JS do, and a NaN or infinite delta is a no-op. Before, such a change failed the pack. `IncreaseOpInfo.value` is the delta truncated toward zero and wrapped to 64 bits; for an Int32 counter given a delta outside the int32 range it is not the change in the counter's value, so read the counter. `JSONCounter.increase(value:)` with a Double no longer crashes the process for a NaN, an infinity or a value outside the counter's range: a finite value is truncated toward zero and wrapped at the counter width, as Go does, and a NaN or an infinite value is logged and ignored (Go panics, JS throws).
+
+> **Not ported.** The devtools `activeTab` fix (#1558) touches no SDK source. A presence value that is not JSON (#1559) needs no change: iOS keeps presence values as raw wire strings and decodes them lazily with a raw-text fallback, so this release only adds tests that pin it.
+
+### Added
+
+- Add a SwiftUI Chat example ported from the JS React chat example (yorkie-js-sdk#1557): channels, messages, emoji reactions, threads, presence with typing, and an offline switch using `SyncMode.manual`, in a room that an iOS and a JS client can share in https://github.com/yorkie-team/yorkie-ios-sdk/pull/283
+
+### Fixed
+
+- Make `Document.toJSON()` return valid JSON for any document: an apostrophe is no longer written as `\'`, other control characters are written as `\u00XX`, object keys are escaped, and a NaN or infinite Double is written as `null`. A text with `'` (for example "don't") could not be parsed by a JSON parser before in https://github.com/yorkie-team/yorkie-ios-sdk/pull/283
+- Stop `JSONArray.elements()` from ending at a counter, text or tree element, which it now yields as its wrapper (`JSONCounter`, `JSONText`, `JSONTree`), and stop plain iteration of a `JSONArray` from ending at a null element, which it now yields as `NSNull()`, so the elements after them are visited in https://github.com/yorkie-team/yorkie-ios-sdk/pull/283
+- A document attached again under a key the client attached before (and a restored document the server purged) now keeps its own presence (the iOS part of yorkie-team/yorkie-js-sdk#1568) in https://github.com/yorkie-team/yorkie-ios-sdk/pull/283
+- Skip a remote Increase that cannot apply, with a warning, instead of failing the pack in https://github.com/yorkie-team/yorkie-ios-sdk/pull/283
+- Apply a Double delta to a plain counter as the Go and JS SDKs do in https://github.com/yorkie-team/yorkie-ios-sdk/pull/283
+- Stop `JSONCounter.increase(value:)` from crashing on a NaN, infinite or out-of-range Double in https://github.com/yorkie-team/yorkie-ios-sdk/pull/283
+
 ## [v0.7.28] - 2026-11-26
 
 > **Behavioural change — YSON reserved keys.** A document whose data holds an object key in the `__yson_` namespace (for example `__yson_type`) now parses as plain data and keeps that key, instead of being read as a type marker (mis-typed, or rejected with `invalid YSON <marker> format`). Hand-written JSON in the marker shape, with no `Int(...)`-style constructor behind it, is therefore plain data too.

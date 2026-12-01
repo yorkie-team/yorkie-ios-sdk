@@ -5,6 +5,9 @@
       location = "group:Channel/Channel.xcodeproj">
    </FileRef>
    <FileRef
+      location = "group:Chat/Chat.xcodeproj">
+   </FileRef>
+   <FileRef
       location = "container:SimultaneousCursors/SimultaneousCursors.xcodeproj">
    </FileRef>
    <FileRef

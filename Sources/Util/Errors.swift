@@ -57,6 +57,16 @@ struct YorkieError: Error, CustomStringConvertible {
         /// already attached, or is being attached, to this client.
         case errAlreadyAttached = "ErrAlreadyAttached"
 
+        /// ErrDocumentAlreadyAttached is returned by the server when this client already holds an
+        /// attachment of the document. After an attach response is lost the server may still hold
+        /// the attachment, so a later attach of the same key by the same client is refused with
+        /// this code until the client is deactivated (yorkie-team/yorkie-js-sdk#1569).
+        ///
+        /// The SDK does not detach automatically to recover: a detach can remove the document
+        /// under the project's `RemoveOnDetach`, and it resets the checkpoint, so a retried attach
+        /// would push the pending changes a second time and duplicate them for other clients.
+        case errDocumentAlreadyAttached = "ErrDocumentAlreadyAttached"
+
         /// ErrDocumentRemoved is returned when the document is removed.
         case errDocumentRemoved = "ErrDocumentRemoved"
 
