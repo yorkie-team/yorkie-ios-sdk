@@ -57,6 +57,10 @@ struct YorkieError: Error, CustomStringConvertible {
         /// already attached, or is being attached, to this client.
         case errAlreadyAttached = "ErrAlreadyAttached"
 
+        /// ErrDocumentAlreadyAttached is returned by the server when this client already holds an
+        /// attachment of the document. A lost attach response leaves one behind.
+        case errDocumentAlreadyAttached = "ErrDocumentAlreadyAttached"
+
         /// ErrDocumentRemoved is returned when the document is removed.
         case errDocumentRemoved = "ErrDocumentRemoved"
 

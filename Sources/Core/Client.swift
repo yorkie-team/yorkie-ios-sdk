@@ -326,6 +326,10 @@ public class Client {
     /// `attachmentMap` is only populated once the attach round trip resolves, so this
     /// set is what rejects a concurrent duplicate attach of the same key.
     private var attachingDocs = Set<String>()
+    /// Keys whose cleanup detach of an unregistered attachment is still in flight, including one
+    /// the attach stopped waiting for after its timeout. An attach of such a key is refused until
+    /// the detach settles: landing after a fresh attach, it would detach that one.
+    private var orphanDetachingDocs = Set<String>()
 
     /// Whether the client key was generated for this instance rather than passed in
     /// (`ClientOptions.key == nil`), which makes the actor derived from it this client's alone.
@@ -654,7 +658,7 @@ public class Client {
         // misleading `ErrClientNotFound`; `handleConnectError` then escalates that into
         // deactivating the whole client. `attachmentMap` covers the resolved case and
         // `attachingDocs` covers a concurrent in-flight attach.
-        guard self.attachmentMap[doc.getKey()] == nil, self.attachingDocs.contains(doc.getKey()) == false else {
+        guard self.attachmentMap[doc.getKey()] == nil, !self.isAttachInFlight(doc.getKey()) else {
             throw YorkieError(code: .errAlreadyAttached, message: "\(doc.getKey()) is already attached.")
         }
 
@@ -711,6 +715,9 @@ public class Client {
         // The attachment this attempt registers, for the rollback: the key may hold another
         // resource by the time a later step fails.
         var createdAttachment: Attachment<Document>?
+        // What the server registered for this attach, known once its response arrived. If the
+        // attach then fails, nothing on the client will ever detach it (see the catch).
+        var serverAttachment: (documentID: String, serverSeq: Int64)?
         let didRestore = resume.didRestore
         let canPersist = resume.canPersist
 
@@ -738,7 +745,11 @@ public class Client {
 
             // A restored queue can still hold presence patches, and this attach is the request they
             // ride out on, so it needs the presence-base fallback as much as a sync does.
-            var attachResponse = await self.sendAttach(&attachRequest, for: doc)
+            // When the server still holds an attachment of this key for THIS client (an earlier
+            // attach reached it and its response never made it back), that one is released and the
+            // attach sent once more.
+            var attachResponse = await self.sendAttachReleasingStale(&attachRequest, for: doc,
+                                                                     clientID: clientID, ownsSession: ownsSession)
 
             // A restored document whose epoch the server has since compacted past cannot be
             // resumed: the un-acknowledged changes it carries are anchored to a state the
@@ -767,6 +778,8 @@ public class Client {
             guard attachResponse.error == nil, let message = attachResponse.message else {
                 throw self.handleErrorResponse(attachResponse.error, defaultMessage: "Unknown attach error")
             }
+
+            serverAttachment = (message.documentID, message.changePack.checkpoint.serverSeq)
 
             // The client may have been torn down while the round trip was in flight. Registering
             // the attachment now would put it -- and the watch stream opened below -- on a
@@ -811,19 +824,9 @@ public class Client {
 
             self.semaphoresForInitialzation.removeValue(forKey: docKey)
 
-            let crdtObject = doc.getRootObject()
-            if let initialRoot {
-                try doc.update { root, _ in
-                    for key in initialRoot.keys where !crdtObject.has(key: key) {
-                        root.set(key: key, value: initialRoot[key])
-                    }
-                }
-            }
+            try self.seedInitialRoot(doc, initialRoot)
 
-            // Clear undo/redo stacks so that initialRoot setup operations
-            // are not reachable via undo.
-            doc.clearHistory()
-
+            serverAttachment = nil
             return doc
         } catch var error {
             // A teardown during the attach can surface as some other error first -- the
@@ -841,6 +844,10 @@ public class Client {
             // for the process lifetime and keep writing for a document the caller believes is
             // not attached.
             await self.rollBackFailedAttach(doc, attachment: createdAttachment)
+            // The server registered this attach but the client does not hold it, and nothing will
+            // ever detach it: every later attach of the key by this client would be refused. Sent
+            // while the key is still marked in flight, so no attach of it can interleave.
+            await self.releaseOrphanedAttachment(serverAttachment, docKey: doc.getKey(), clientID: clientID, ownsSession: ownsSession)
             // Only reached when no attachment took ownership of it.
             await pendingSessionLockHandle?.release()
             Logger.error("Failed to request attach document(\(self.key)).", error: error)
@@ -2347,6 +2354,13 @@ public extension Client {
         self.setAttachment(attachment, for: key)
     }
 
+    /// Queues the results the next calls of `method` answer with instead of making the RPC. Test
+    /// seam, active only when the client was created with `isMockingEnabled`. See
+    /// ``YorkieService/scriptResults(for:_:)``.
+    internal func scriptResults(for method: Connect.MethodSpec, _ results: [Result<any Message, ConnectError>]) {
+        self.yorkieService.scriptResults(for: method, results)
+    }
+
     /// Observes the messages Watch streams deliver. Test seam, active only when the client was
     /// created with `isMockingEnabled`. See ``YorkieService/observeWatchResponses(_:)``.
     internal func observeWatchResponses(_ observer: (@Sendable (WatchResponse) -> Void)?) {
@@ -3814,5 +3828,177 @@ extension Client {
             }
             self.persistTasks.removeValue(forKey: key)
         }
+    }
+}
+
+// MARK: - Unregistered attachments
+
+extension Client {
+    fileprivate static let alreadyAttachedMessage = try? NSRegularExpression(pattern: "try attaching ([0-9a-fA-F]+) to ([0-9a-fA-F]+)")
+
+    /// The document id of the attachment the server refused to duplicate, or `nil` when `refusal`
+    /// is not that refusal, cannot be parsed, or names another client.
+    ///
+    /// The refusal reads `try attaching <documentId> to <clientId>: document already attached` and
+    /// carries no structured id, so the message is the only source. It is trusted only when it
+    /// names `clientID`, and no id is ever guessed: anything else (including the
+    /// `client(<id>) attaches <id>: ...` variant) surfaces the original error.
+    func staleAttachmentDocumentID(refusal: Error?, clientID: String) -> String? {
+        guard let error = refusal as? ConnectError,
+              errorCodeOf(error: error) == YorkieError.Code.errDocumentAlreadyAttached.rawValue
+        else {
+            return nil
+        }
+        let message = error.message ?? ""
+        let range = NSRange(message.startIndex..., in: message)
+        guard let match = Self.alreadyAttachedMessage?.firstMatch(in: message, range: range),
+              let docRange = Range(match.range(at: 1), in: message),
+              let clientRange = Range(match.range(at: 2), in: message)
+        else {
+            Logger.debug("Cannot read the document id from the already-attached refusal: \(message)")
+            return nil
+        }
+        guard String(message[clientRange]) == clientID else {
+            Logger.debug("The already-attached refusal names another client: \(message)")
+            return nil
+        }
+        return String(message[docRange])
+    }
+
+    /// Bound on the best-effort detach of an attachment the client never registered.
+    static let orphanDetachTimeout: TimeInterval = 5
+
+    /// Best-effort detach of an attachment the server holds for this client while the client has
+    /// no registration for it: no presence clear, no changes, `removeIfNotAttached` off.
+    ///
+    /// The pack carries `serverSeq` (the attach response's when it arrived, else the initial
+    /// checkpoint, which makes the server pull from the start for nothing) and the initial version
+    /// vector, which the server drops with the client's row on detach. The key stays in
+    /// `orphanDetachingDocs` until the request settles, even when this call gave up on it at the
+    /// timeout. Never throws, never deactivates the client, and is skipped when the session it
+    /// belongs to is gone (a deactivation detached everything it held). It also runs for a
+    /// cancelled attach: the request is made by a task the cancellation does not reach.
+    ///
+    /// - Returns: `true` when the server no longer holds the attachment (detached, or already
+    ///   not attached).
+    @discardableResult
+    func detachUnregisteredAttachment(docKey: String,
+                                      clientID: String,
+                                      documentID: String,
+                                      serverSeq: Int64,
+                                      ownsSession: @MainActor () -> Bool) async -> Bool
+    {
+        guard ownsSession() else {
+            return false
+        }
+
+        var request = DetachDocumentRequest()
+        request.clientID = clientID
+        request.documentID = documentID
+        request.removeIfNotAttached = false
+        request.changePack = Converter.toChangePack(pack: ChangePack(
+            key: docKey,
+            checkpoint: Checkpoint(serverSeq: serverSeq, clientSeq: 0),
+            isRemoved: false,
+            changes: [],
+            versionVector: VersionVector.initial
+        ))
+        let headers = self.authHeader.makeHeader(docKey)
+
+        self.orphanDetachingDocs.insert(docKey)
+        let race = OrphanDetachRace()
+        return await withCheckedContinuation { continuation in
+            race.continuation = continuation
+            race.rpc = Task { @MainActor in
+                let response = await self.yorkieService.detachDocument(request: request, headers: headers)
+                self.orphanDetachingDocs.remove(docKey)
+                var released = response.error == nil
+                if let error = response.error {
+                    released = errorCodeOf(error: error) == "ErrDocumentNotAttached"
+                    Logger.debug("Releasing the unregistered attachment of \(docKey) failed: \(error)")
+                }
+                race.finish(released)
+            }
+            race.timer = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(Self.orphanDetachTimeout * 1_000_000_000))
+                guard !Task.isCancelled else {
+                    return
+                }
+                // Gives up waiting; the request keeps the key guarded until it settles.
+                race.finish(false)
+            }
+        }
+    }
+
+    /// Sets the `initialRoot` keys the document does not have yet, then clears the undo/redo
+    /// stacks so that those setup operations are not reachable via undo.
+    func seedInitialRoot(_ doc: Document, _ initialRoot: [String: JSONValuable?]?) throws {
+        let crdtObject = doc.getRootObject()
+        if let initialRoot {
+            try doc.update { root, _ in
+                for key in initialRoot.keys where !crdtObject.has(key: key) {
+                    root.set(key: key, value: initialRoot[key])
+                }
+            }
+        }
+        doc.clearHistory()
+    }
+
+    /// Whether an attach, or the cleanup detach of one, holds `key`.
+    func isAttachInFlight(_ key: String) -> Bool {
+        self.attachingDocs.contains(key) || self.orphanDetachingDocs.contains(key)
+    }
+
+    /// Sends the attach. When it is refused because the server still holds an attachment of the key
+    /// for this client, detaches that one and sends the attach again -- once, so a second refusal
+    /// surfaces as it is. (An older server answers a duplicate attach with `ErrClientNotFound`
+    /// instead, so this does not apply there.) Any other response, and a session that ended
+    /// meanwhile, is returned as it is.
+    func sendAttachReleasingStale(_ request: inout Yorkie_V1_AttachDocumentRequest,
+                                  for doc: Document,
+                                  clientID: String,
+                                  ownsSession: @MainActor () -> Bool) async -> ResponseMessage<Yorkie_V1_AttachDocumentResponse>
+    {
+        let response = await self.sendAttach(&request, for: doc)
+        guard let documentID = self.staleAttachmentDocumentID(refusal: response.error, clientID: clientID),
+              await self.detachUnregisteredAttachment(docKey: doc.getKey(), clientID: clientID,
+                                                      documentID: documentID, serverSeq: 0, ownsSession: ownsSession),
+              ownsSession()
+        else {
+            return response
+        }
+        return await self.sendAttach(&request, for: doc)
+    }
+
+    /// Detaches what the server registered for an attach that then failed on the client, when its
+    /// response had arrived (`attachment` is `nil` otherwise). Nothing else would ever detach it,
+    /// and every later attach of the key by this client would be refused. Sent while the key is
+    /// still marked in flight, so no attach of it can interleave.
+    func releaseOrphanedAttachment(_ attachment: (documentID: String, serverSeq: Int64)?, docKey: String,
+                                   clientID: String, ownsSession: @MainActor () -> Bool) async
+    {
+        guard let attachment else {
+            return
+        }
+        await self.detachUnregisteredAttachment(docKey: docKey, clientID: clientID,
+                                                documentID: attachment.documentID,
+                                                serverSeq: attachment.serverSeq, ownsSession: ownsSession)
+    }
+}
+
+/// Resolves a cleanup detach for whichever comes first, the response or the timeout.
+@MainActor
+private final class OrphanDetachRace {
+    var continuation: CheckedContinuation<Bool, Never>?
+    var rpc: Task<Void, Never>?
+    var timer: Task<Void, Never>?
+
+    func finish(_ value: Bool) {
+        guard let continuation else {
+            return
+        }
+        self.continuation = nil
+        self.timer?.cancel()
+        continuation.resume(returning: value)
     }
 }
