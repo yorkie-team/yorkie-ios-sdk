@@ -330,8 +330,6 @@ public class Client {
     /// the attach stopped waiting for after its timeout. An attach of such a key is refused until
     /// the detach settles: landing after a fresh attach, it would detach that one.
     private var orphanDetachingDocs = Set<String>()
-    /// Bound on the best-effort detach of an attachment the client never registered.
-    var orphanDetachTimeout: TimeInterval = 5
 
     /// Whether the client key was generated for this instance rather than passed in
     /// (`ClientOptions.key == nil`), which makes the actor derived from it this client's alone.
@@ -3078,7 +3076,6 @@ extension Client {
             }
         }
 
-        // Plain `sendAttach`, not the stale-releasing one: a response lost here leaves an orphan that the next attach heals.
         return await self.sendAttach(&request, for: doc)
     }
 
@@ -3875,6 +3872,9 @@ extension Client {
         return String(message[docRange])
     }
 
+    /// Bound on the best-effort detach of an attachment the client never registered.
+    static let orphanDetachTimeout: TimeInterval = 5
+
     /// Best-effort detach of an attachment the server holds for this client while the client has
     /// no registration for it: no presence clear, no changes, `removeIfNotAttached` off.
     ///
@@ -3927,7 +3927,7 @@ extension Client {
                 race.finish(released)
             }
             race.timer = Task { @MainActor in
-                try? await Task.sleep(nanoseconds: UInt64(self.orphanDetachTimeout * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: UInt64(Self.orphanDetachTimeout * 1_000_000_000))
                 guard !Task.isCancelled else {
                     return
                 }
