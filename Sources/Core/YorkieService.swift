@@ -370,9 +370,15 @@ extension YorkieService {
             case .failure(let error):
                 return .init(result: .failure(error))
             case .success(let message):
-                if let typed = message as? Res {
-                    return .init(result: .success(typed))
+                guard let typed = message as? Res else {
+                    assertionFailure("A scripted \(type(of: message)) does not answer \(method.name)")
+                    break
                 }
+                // The response hook sees a scripted answer too, so a test can hold it.
+                if let hook = self.seamLock.withLock({ self.responseHooks[method.name] }) {
+                    await hook(typed)
+                }
+                return .init(result: .success(typed))
             }
         }
         let response = await call()

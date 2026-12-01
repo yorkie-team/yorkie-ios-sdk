@@ -237,4 +237,63 @@ final class OrphanAttachTests: XCTestCase {
 
         XCTAssertEqual(recorder.detaches.count, 0)
     }
+
+    // MARK: - The key stays refused until the cleanup detach settles
+
+    /// Holds a hook until `release()`.
+    private final class Gate: @unchecked Sendable {
+        private var continuation: CheckedContinuation<Void, Never>?
+        private var released = false
+
+        func wait() async {
+            await withCheckedContinuation { continuation in
+                if self.released {
+                    continuation.resume()
+                } else {
+                    self.continuation = continuation
+                }
+            }
+        }
+
+        func release() {
+            self.released = true
+            self.continuation?.resume()
+            self.continuation = nil
+        }
+    }
+
+    func test_the_key_stays_refused_after_the_timeout_until_the_cleanup_detach_settles() async throws {
+        let client = try self.makeClient()
+        client.orphanDetachTimeout = 0.05
+        let recorder = self.record(client)
+        let gate = Gate()
+        client.scriptResults(for: self.detachMethod, [.success(Yorkie_V1_DetachDocumentResponse())])
+        client.setResponseHook(for: self.detachMethod) { _ in await gate.wait() }
+
+        // the detach is held past the timeout: the call gives up
+        let released = await client.detachUnregisteredAttachment(docKey: self.docKey, clientID: self.actor,
+                                                                 documentID: self.docID, serverSeq: 0,
+                                                                 ownsSession: { true })
+        XCTAssertFalse(released)
+        XCTAssertEqual(recorder.detaches.count, 1)
+
+        // an attach of the key meanwhile is refused locally and never reaches the server
+        do {
+            try await self.attach(client, Document(key: self.docKey))
+            XCTFail("the attach must be refused while the cleanup detach is out")
+        } catch {
+            XCTAssertEqual((error as? YorkieError)?.code, .errAlreadyAttached)
+        }
+        XCTAssertEqual(recorder.attaches, 0)
+
+        // once the detach settles the key is free
+        gate.release()
+        for _ in 0 ..< 100 where client.isAttachInFlight(self.docKey) {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        client.scriptResults(for: self.attachMethod, [.success(self.attachResponse())])
+        try await self.attach(client, Document(key: self.docKey))
+        XCTAssertEqual(recorder.attaches, 1)
+        XCTAssertTrue(client.has(self.docKey))
+    }
 }
