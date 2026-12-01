@@ -26,7 +26,6 @@ This file was reconstructed from the project's [GitHub Releases](https://github.
 - Skip a remote Increase that cannot apply, with a warning, instead of failing the pack in https://github.com/yorkie-team/yorkie-ios-sdk/pull/283
 - Apply a Double delta to a plain counter as the Go and JS SDKs do in https://github.com/yorkie-team/yorkie-ios-sdk/pull/283
 - Stop `JSONCounter.increase(value:)` from crashing on a NaN, infinite or out-of-range Double in https://github.com/yorkie-team/yorkie-ios-sdk/pull/283
-- Release an attachment the server registered but the client never did, so a later attach of the same key is no longer refused with `ErrDocumentAlreadyAttached` until the client is deactivated (yorkie-team/yorkie-js-sdk#1569): an attach that fails after its response arrived now sends a best-effort detach, and an attach refused for a lost response detaches the stale attachment and retries once in https://github.com/yorkie-team/yorkie-ios-sdk/pull/283
 
 ## [v0.7.28] - 2026-11-26
 

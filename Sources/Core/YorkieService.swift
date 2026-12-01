@@ -36,7 +36,6 @@ public final class YorkieService {
     private var mockErrorPredicates: [String: (any Message) -> Bool] = [:]
     private var requestObservers: [String: (any Message) -> Void] = [:]
     private var responseHooks: [String: (any Message) async -> Void] = [:]
-    private var scriptedResults: [String: [Result<any Message, ConnectError>]] = [:]
     private var watchResponseObserver: (@Sendable (Yorkie_V1_WatchResponse) -> Void)?
 
     init(rpcClient: YorkieServiceClient, isMockingEnabled: Bool = false) {
@@ -318,19 +317,6 @@ extension YorkieService {
         self.seamLock.withLock { self.responseHooks[method.name] = hook }
     }
 
-    /// Queues the results the next calls of `method` answer with, in order, instead of making the RPC.
-    ///
-    /// Internal test seam, live only when mocking is enabled. Unlike ``setMockError(for:error:count:)``
-    /// it can also answer with a success, and the request observer still sees each call. A call
-    /// made after the queue ran out goes to the real RPC. A message of another type than the
-    /// method's response is ignored.
-    func scriptResults(for method: Connect.MethodSpec, _ results: [Result<any Message, ConnectError>]) {
-        guard self.isMockingEnabled else {
-            return
-        }
-        self.seamLock.withLock { self.scriptedResults[method.name] = results }
-    }
-
     /// Makes `call` and routes it through the test seam. With mocking disabled it is a plain call.
     private func intercept<Req: Message, Res: Message>(
         _ method: Connect.MethodSpec,
@@ -344,24 +330,6 @@ extension YorkieService {
         // Read under the lock, called outside it: an observer may be slow and a hook suspends.
         let observer = self.seamLock.withLock { self.requestObservers[method.name] }
         observer?(request)
-        let scripted: Result<any Message, ConnectError>? = self.seamLock.withLock {
-            guard var queue = self.scriptedResults[method.name], !queue.isEmpty else {
-                return nil
-            }
-            let next = queue.removeFirst()
-            self.scriptedResults[method.name] = queue
-            return next
-        }
-        if let scripted {
-            switch scripted {
-            case .failure(let error):
-                return .init(result: .failure(error))
-            case .success(let message):
-                if let typed = message as? Res {
-                    return .init(result: .success(typed))
-                }
-            }
-        }
         let response = await call()
         if let message = response.message, let hook = self.seamLock.withLock({ self.responseHooks[method.name] }) {
             await hook(message)
