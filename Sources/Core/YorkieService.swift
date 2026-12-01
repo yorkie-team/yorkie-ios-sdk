@@ -36,6 +36,7 @@ public final class YorkieService {
     private var mockErrorPredicates: [String: (any Message) -> Bool] = [:]
     private var requestObservers: [String: (any Message) -> Void] = [:]
     private var responseHooks: [String: (any Message) async -> Void] = [:]
+    private var lostResponseCounts: [String: Int] = [:]
     private var scriptedResults: [String: [Result<any Message, ConnectError>]] = [:]
     private var watchResponseObserver: (@Sendable (Yorkie_V1_WatchResponse) -> Void)?
 
@@ -331,6 +332,18 @@ extension YorkieService {
         self.seamLock.withLock { self.scriptedResults[method.name] = results }
     }
 
+    /// Makes the next `count` calls of `method` reach the server and then answer the caller with a
+    /// failure, as a response lost on its way back does.
+    ///
+    /// Internal test seam, live only when mocking is enabled. The request is really sent and the
+    /// server acts on it; only the answer is dropped.
+    func loseResponses(for method: Connect.MethodSpec, count: Int = 1) {
+        guard self.isMockingEnabled else {
+            return
+        }
+        self.seamLock.withLock { self.lostResponseCounts[method.name] = count }
+    }
+
     /// Makes `call` and routes it through the test seam. With mocking disabled it is a plain call.
     private func intercept<Req: Message, Res: Message>(
         _ method: Connect.MethodSpec,
@@ -363,6 +376,16 @@ extension YorkieService {
             }
         }
         let response = await call()
+        let lost: Bool = self.seamLock.withLock {
+            guard let count = self.lostResponseCounts[method.name], count >= 1 else {
+                return false
+            }
+            self.lostResponseCounts[method.name] = count - 1
+            return true
+        }
+        if lost {
+            return .init(result: .failure(ConnectError(code: .unavailable, message: "response lost", exception: nil, details: [], metadata: [:])))
+        }
         if let message = response.message, let hook = self.seamLock.withLock({ self.responseHooks[method.name] }) {
             await hook(message)
         }

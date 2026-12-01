@@ -2361,6 +2361,13 @@ public extension Client {
         self.yorkieService.scriptResults(for: method, results)
     }
 
+    /// Makes the next calls of `method` reach the server and answer the caller with a failure. Test
+    /// seam, active only when the client was created with `isMockingEnabled`. See
+    /// ``YorkieService/loseResponses(for:count:)``.
+    internal func loseResponses(for method: Connect.MethodSpec, count: Int = 1) {
+        self.yorkieService.loseResponses(for: method, count: count)
+    }
+
     /// Observes the messages Watch streams deliver. Test seam, active only when the client was
     /// created with `isMockingEnabled`. See ``YorkieService/observeWatchResponses(_:)``.
     internal func observeWatchResponses(_ observer: (@Sendable (WatchResponse) -> Void)?) {
