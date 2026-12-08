@@ -652,6 +652,68 @@ final class ClientAuthRefreshTests: XCTestCase {
         XCTAssertTrue(client.isActive)
     }
 
+    /// An active client whose store and injector can script `AttachDocument` answers the mock seam
+    /// cannot sequence on its own: the injector arms the answer to the resend (it runs between the
+    /// first send and the resend), and `onRemove` of the store arms the answer to the re-anchor's
+    /// send (the re-anchor removes the stored copy right before sending).
+    private func scriptedAttachClient(resend: ConnectError,
+                                      afterReanchor: ConnectError?) -> (client: Client, injector: HookedInjector)
+    {
+        let box = ClientBox()
+        let injector = HookedInjector(token: "new-token") { @MainActor in
+            box.client?.setMockError(for: YorkieServiceClient.Metadata.Methods.attachDocument, error: resend)
+        }
+        let store = HookedStore {
+            guard let afterReanchor else { return }
+            await MainActor.run {
+                box.client?.setMockError(for: YorkieServiceClient.Metadata.Methods.attachDocument, error: afterReanchor, count: Int.max)
+            }
+        }
+        let client = Client("http://localhost:1",
+                            ClientOptions(authTokenInjector: injector, reconnectStreamDelay: 3_600_000, store: store),
+                            isMockingEnabled: true)
+        box.client = client
+        client.adoptAttachment(Attachment(resource: Document(key: "other"), resourceID: "r", syncMode: .manual),
+                               key: "other", actorID: "000000000000000000000001")
+        client.setMockError(for: YorkieServiceClient.Metadata.Methods.attachDocument, error: unauthenticated())
+        return (client, injector)
+    }
+
+    /// 401, refresh, `errEpochMismatch`, re-anchor, 401 again: through the public `attach`, the
+    /// second 401 is thrown and the injector was asked only once.
+    func test_attach_asks_the_injector_once_when_the_re_anchor_resend_gets_a_401() async throws {
+        // given - a store-backed client whose attach is answered 401, epoch mismatch, then 401
+        let (client, injector) = self.scriptedAttachClient(resend: self.epochMismatch(), afterReanchor: unauthenticated())
+
+        // when
+        do {
+            try await client.attach(Document(key: "doc"), [:], .manual)
+            XCTFail("the attach must fail")
+        } catch {
+            // then - the last 401 is thrown, not another refresh
+            XCTAssertEqual((error as? ConnectError)?.code, .unauthenticated, "\(error)")
+        }
+        XCTAssertEqual(injector.callCount, 1)
+        XCTAssertTrue(client.isActive)
+    }
+
+    /// A resend that fails for another reason than a 401 still goes through `handleConnectError`.
+    func test_attach_handles_a_non_401_error_of_the_resend_as_the_servers() async throws {
+        // given - the resend after a successful refresh is answered `errClientNotFound`
+        let (client, injector) = self.scriptedAttachClient(resend: self.clientNotFound(), afterReanchor: nil)
+
+        // when
+        do {
+            try await client.attach(Document(key: "doc"), [:], .manual)
+            XCTFail("the attach must fail")
+        } catch {
+            // then - that error is thrown, and it tore the client down
+            XCTAssertEqual((error as? ConnectError)?.code, .notFound, "\(error)")
+        }
+        XCTAssertEqual(injector.callCount, 1)
+        XCTAssertFalse(client.isActive)
+    }
+
     /// A client forced into the active state whose `AttachDocument` answers 401 `count` times.
     private func activatedClient(_ injector: AuthTokenInjector, attachRefusals count: Int) -> Client {
         let client = self.makeClient(injector)
@@ -761,4 +823,41 @@ private final class FailingInjector: AuthTokenInjector, @unchecked Sendable {
         self.lock.withLock { self.calls += 1 }
         throw self.error
     }
+}
+
+@MainActor
+private final class ClientBox {
+    var client: Client?
+}
+
+/// An injector that returns `token` and runs `onRefresh` before it does.
+private final class HookedInjector: AuthTokenInjector, @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+    private let token: String
+    private let onRefresh: @MainActor () -> Void
+
+    init(token: String, onRefresh: @escaping @MainActor () -> Void) {
+        self.token = token
+        self.onRefresh = onRefresh
+    }
+
+    var callCount: Int { self.lock.withLock { self.calls } }
+
+    func getToken(reason: String?) async throws -> String {
+        self.lock.withLock { self.calls += 1 }
+        await self.onRefresh()
+        return self.token
+    }
+}
+
+/// A store that holds nothing and runs `onRemove` when the client removes a stored copy.
+private struct HookedStore: DocStore {
+    let onRemove: @Sendable () async -> Void
+
+    func load(docKey: String) async throws -> StoredDoc? { nil }
+    func saveSnapshot(docKey: String, bytes: Data) async throws {}
+    func appendChange(docKey: String, change: StoredChange) async throws {}
+    func saveMeta(docKey: String, bytes: Data) async throws {}
+    func remove(docKey: String) async throws { await self.onRemove() }
 }
