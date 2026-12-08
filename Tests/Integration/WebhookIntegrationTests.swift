@@ -288,17 +288,12 @@ final class WebhookIntegrationTests: XCTestCase {
         let docKey = "\(Date().timeIntervalSince1970)-\(self.description)".toDocKey
         let doc = Document(key: docKey)
 
+        // attach retries on its own once the token is refreshed.
         try await Task.sleep(milliseconds: UInt64(tokenExpirationMs))
-        await assertThrows {
-            try await client.attach(doc, [:], .manual)
-        } isExpectedError: { (error: ConnectError) in
-            error.code == .unauthenticated
-        }
+        try await client.attach(doc, [:], .manual)
         callsCount = await counter.calls.count
         XCTAssertEqual(callsCount, 4)
         await counter.assertNthCall(4, equals: Self.expiredTokenErrorMessage)
-
-        try await client.attach(doc, [:], .manual)
 
         try doc.update { root, _ in
             root.k1 = "v1"
@@ -337,6 +332,68 @@ final class WebhookIntegrationTests: XCTestCase {
         callsCount = await counter.calls.count
         XCTAssertEqual(callsCount, 7)
         await counter.assertNthCall(7, equals: Self.expiredTokenErrorMessage)
+
+        try await client.deactivate()
+    }
+
+    /// JS: `should refresh token and retry attach once the token has expired`
+    @MainActor
+    func test_should_refresh_token_and_retry_attach_once_the_token_has_expired() async throws {
+        // given - a long-lived client whose token aged past its lifetime while nothing else asked the
+        // server for anything: the attach is the first request to meet the expiry. Only the first
+        // token is short-lived, so the detach and deactivate at the end do not race a second expiry.
+        let counter = AuthCallCounter()
+        let injector = FlakyRefreshInjector(counter: counter, refreshFailures: 0, shortLifetimeMs: Self.shortTokenLifetimeMs)
+        let client = Client(Self.rpcAddress, ClientOptions(apiKey: Self.apiKey, authTokenInjector: injector))
+        try await client.activate()
+        var callCount = await counter.calls.count
+        XCTAssertEqual(callCount, 1)
+
+        try await Task.sleep(milliseconds: UInt64(Self.shortTokenLifetimeMs))
+        let doc = Document(key: "\(Date().timeIntervalSince1970)-\(self.description)".toDocKey)
+
+        // when
+        try await client.attach(doc, [:], .manual)
+
+        // then
+        callCount = await counter.calls.count
+        XCTAssertEqual(callCount, 2)
+        await counter.assertNthCall(2, equals: Self.expiredTokenErrorMessage)
+        XCTAssertEqual(doc.getStatus(), .attached)
+
+        try await client.detach(doc)
+        try await client.deactivate()
+    }
+
+    /// JS: `should throw the second unauthenticated error when the refreshed token is refused too`
+    @MainActor
+    func test_should_throw_the_second_unauthenticated_error_when_the_refreshed_token_is_refused_too() async throws {
+        // given - every token is refused, so the retry fails as well: the attach must surface that
+        // error after asking for exactly one new token, not loop. Only `AttachDocument` is guarded,
+        // so activate and deactivate pass.
+        let attachOnlyApiKey = try await createWebhookProject(methods: ["AttachDocument"])
+        let counter = AuthCallCounter()
+        let injector = AlwaysInvalidInjector(counter: counter)
+        let client = Client(Self.rpcAddress, ClientOptions(apiKey: attachOnlyApiKey, authTokenInjector: injector))
+        try await client.activate()
+
+        let doc = Document(key: "\(Date().timeIntervalSince1970)-\(self.description)".toDocKey)
+        let callsBeforeAttach = WebhookCallLog.shared.calls.count
+
+        // when
+        await assertThrows {
+            try await client.attach(doc, [:], .manual)
+        } isExpectedError: { (error: ConnectError) in
+            error.code == .unauthenticated
+        }
+
+        // then
+        let callCount = await counter.calls.count
+        XCTAssertEqual(callCount, 2)
+        await counter.assertNthCall(2, equals: Self.invalidTokenErrorMessage)
+        // The attach was sent again, under the refreshed token.
+        let attaches = WebhookCallLog.shared.calls.dropFirst(callsBeforeAttach).filter { $0.method == "AttachDocument" }
+        XCTAssertEqual(attaches.map(\.token), ["invalid-token-1", "invalid-token-2"])
 
         try await client.deactivate()
     }
@@ -959,5 +1016,26 @@ final class FlakyRefreshInjector: AuthTokenInjector, @unchecked Sendable {
         let token = "token-\(Date().timeInterval(after: self.shortLifetimeMs))"
         self.lock.withLock { self.tokens.append(token) }
         return token
+    }
+}
+
+/// Injector whose every token is refused by the webhook, each one distinct so the webhook log shows
+/// which token a request carried.
+final class AlwaysInvalidInjector: AuthTokenInjector, @unchecked Sendable {
+    private let counter: AuthCallCounter
+    private let lock = NSLock()
+    private var issued = 0
+
+    init(counter: AuthCallCounter) {
+        self.counter = counter
+    }
+
+    func getToken(reason: String?) async throws -> String {
+        await self.counter.add(reason)
+        let seq = self.lock.withLock { () -> Int in
+            self.issued += 1
+            return self.issued
+        }
+        return "invalid-token-\(seq)"
     }
 }

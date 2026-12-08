@@ -585,7 +585,8 @@ final class ClientSessionOwnershipTests: XCTestCase {
             _ = try await client.retryAttachAfterReanchor(doc: doc, request: &request,
                                                           initialPresence: .values(["name": "a"]),
                                                           disablePresence: false,
-                                                          ownsSession: { false })
+                                                          ownsSession: { false },
+                                                          retryMark: Client.TokenRetryMark())
             XCTFail("the retry must not be sent")
         } catch {
             // then - it fails as an abandoned attach instead of retrying

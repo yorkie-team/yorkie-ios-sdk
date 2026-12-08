@@ -566,4 +566,199 @@ final class ClientAuthRefreshTests: XCTestCase {
         await client.sendHeartbeats()
         XCTAssertEqual(injector.callCount, 2)
     }
+
+    // MARK: - attach (#1565)
+
+    private func clientNotFound() -> ConnectError {
+        var info = Google_Rpc_ErrorInfo()
+        info.metadata = ["code": YorkieError.Code.errClientNotFound.rawValue]
+        let payload = (try? info.serializedData()) ?? Data()
+        return ConnectError(
+            code: .notFound,
+            message: "client not found",
+            details: [ConnectError.Detail(type: "google.rpc.ErrorInfo", payload: payload)]
+        )
+    }
+
+    private func epochMismatch() -> ConnectError {
+        var info = Google_Rpc_ErrorInfo()
+        info.metadata = ["code": YorkieError.Code.errEpochMismatch.rawValue]
+        let payload = (try? info.serializedData()) ?? Data()
+        return ConnectError(
+            code: .failedPrecondition,
+            message: "epoch mismatch",
+            details: [ConnectError.Detail(type: "google.rpc.ErrorInfo", payload: payload)]
+        )
+    }
+
+    private typealias AttachResponse = ResponseMessage<Yorkie_V1_AttachDocumentResponse>
+
+    /// Plays the sends of one attach: the first call is the attach RPC, the second is the re-anchor
+    /// resend (`retryAttachAfterReanchor`), which goes through the same `retryAfterTokenRefresh` with
+    /// the attach's mark. Returns the last response.
+    private func runAttachSequence(client: Client,
+                                   first: [AttachResponse],
+                                   afterReanchor: [AttachResponse]) async throws -> AttachResponse
+    {
+        let mark = Client.TokenRetryMark()
+        let doc = Document(key: "doc")
+        var queue = first
+        let initial = try await client.retryAfterTokenRefresh(ownsSession: { true }, attaching: doc, mark: mark, send: {
+            queue.removeFirst()
+        })
+        XCTAssertEqual(try YorkieError.Code(rawValue: errorCodeOf(error: XCTUnwrap(initial.error))), .errEpochMismatch)
+        queue = afterReanchor
+        // An unscripted extra send answers 401, so a surplus resend fails the assertions, not the run.
+        return try await client.retryAfterTokenRefresh(ownsSession: { true }, attaching: doc, mark: mark, send: {
+            queue.isEmpty ? .init(result: .failure(unauthenticated())) : queue.removeFirst()
+        })
+    }
+
+    /// 401, then an epoch mismatch the re-anchor recovers from, then success: one refresh in all.
+    func test_attach_refreshes_once_when_a_re_anchor_resend_succeeds() async throws {
+        // given
+        let injector = ScriptedInjector(["new-token", "never-asked"])
+        let client = self.activatedClient(injector, attachRefusals: 0)
+
+        // when
+        let response = try await self.runAttachSequence(
+            client: client,
+            first: [.init(result: .failure(unauthenticated())), .init(result: .failure(self.epochMismatch()))],
+            afterReanchor: [.init(result: .success(Yorkie_V1_AttachDocumentResponse()))]
+        )
+
+        // then
+        XCTAssertNil(response.error)
+        XCTAssertNotNil(response.message)
+        XCTAssertEqual(injector.callCount, 1)
+    }
+
+    /// 401, epoch mismatch, 401 again: the second 401 is thrown without asking the injector again.
+    func test_attach_does_not_refresh_twice_when_a_re_anchor_resend_gets_a_401() async throws {
+        // given
+        let injector = ScriptedInjector(["new-token", "never-asked"])
+        let client = self.activatedClient(injector, attachRefusals: 0)
+
+        // when
+        let response = try await self.runAttachSequence(
+            client: client,
+            first: [.init(result: .failure(unauthenticated())), .init(result: .failure(self.epochMismatch()))],
+            afterReanchor: [.init(result: .failure(unauthenticated()))]
+        )
+
+        // then - the 401 comes back for the caller to throw, and the client stays up
+        XCTAssertEqual(response.error?.code, .unauthenticated)
+        XCTAssertEqual(injector.callCount, 1)
+        XCTAssertTrue(client.isActive)
+    }
+
+    /// A client forced into the active state whose `AttachDocument` answers 401 `count` times.
+    private func activatedClient(_ injector: AuthTokenInjector, attachRefusals count: Int) -> Client {
+        let client = self.makeClient(injector)
+        client.adoptAttachment(Attachment(resource: Document(key: "other"), resourceID: "r", syncMode: .manual),
+                               key: "other", actorID: "000000000000000000000001")
+        client.setMockError(for: YorkieServiceClient.Metadata.Methods.attachDocument, error: unauthenticated(), count: count)
+        return client
+    }
+
+    /// Mirrors JS: "should refresh token and retry attach once the token has expired" (unit part)
+    func test_attach_refreshes_the_token_and_resends_the_request_once() async throws {
+        // given - the first attach is refused with a 401
+        let injector = ScriptedInjector(["new-token"])
+        let client = self.activatedClient(injector, attachRefusals: 1)
+        var resent = 0
+        client.observeRequests(for: YorkieServiceClient.Metadata.Methods.attachDocument) { _ in resent += 1 }
+
+        // when - the resend goes to a server that is not there, so the attach ends with some error
+        do {
+            try await client.attach(Document(key: "doc"), [:], .manual)
+            XCTFail("the attach cannot succeed without a server")
+        } catch {
+            // then - the error is the resend's, not the 401
+            XCTAssertNotEqual((error as? ConnectError)?.code, .unauthenticated, "\(error)")
+        }
+        XCTAssertEqual(injector.callCount, 1)
+        XCTAssertEqual(injector.reasons.first ?? nil, expiredToken)
+        XCTAssertEqual(resent, 1)
+    }
+
+    /// Mirrors JS: "should throw the second unauthenticated error when the refreshed token is refused too"
+    func test_attach_throws_the_second_401_without_asking_the_injector_again() async throws {
+        // given - every attach is refused with a 401
+        let injector = ScriptedInjector(["new-token", "never-asked"])
+        let client = self.activatedClient(injector, attachRefusals: Int.max)
+
+        // when
+        do {
+            try await client.attach(Document(key: "doc"), [:], .manual)
+            XCTFail("the attach must fail")
+        } catch {
+            // then - the second 401 is thrown, and the injector was asked once for this attach
+            XCTAssertEqual((error as? ConnectError)?.code, .unauthenticated, "\(error)")
+        }
+        XCTAssertEqual(injector.callCount, 1)
+        XCTAssertTrue(client.isActive)
+    }
+
+    /// Mirrors JS: "throws the injector's ConnectError without handling it as the server's"
+    func test_attach_throws_the_injectors_error_without_handling_it_as_the_servers() async throws {
+        // given - an injector rejecting with a Yorkie-coded error, which `handleConnectError` would
+        // treat as the server's `errClientNotFound` and tear the client down for
+        let injectorError = self.clientNotFound()
+        let injector = FailingInjector(error: injectorError)
+        let client = self.activatedClient(injector, attachRefusals: Int.max)
+
+        // when
+        do {
+            try await client.attach(Document(key: "doc"), [:], .manual)
+            XCTFail("the attach must fail")
+        } catch {
+            // then - the injector's error is thrown as it is, and the client stays up
+            XCTAssertEqual((error as? ConnectError)?.code, .notFound, "\(error)")
+        }
+        XCTAssertEqual(injector.callCount, 1)
+        XCTAssertTrue(client.isActive)
+    }
+
+    /// Mirrors JS: "sends nothing more when the session goes away during the refresh"
+    func test_attach_sends_nothing_more_when_the_session_goes_away_during_the_refresh() async throws {
+        // given - an attach whose refresh is still pending
+        let injector = ManualInjector()
+        let client = self.activatedClient(injector, attachRefusals: 1)
+        var resent = 0
+        client.observeRequests(for: YorkieServiceClient.Metadata.Methods.attachDocument) { _ in resent += 1 }
+        let attaching = Task { @MainActor in
+            try await client.attach(Document(key: "doc"), [:], .manual)
+        }
+        let asked = await self.until { injector.callCount == 1 }
+        XCTAssertTrue(asked)
+
+        // when - the client is torn down while the injector is still working, then it answers
+        try await client.handleConnectError(self.clientNotFound())
+        injector.resolve(0, "new-token")
+
+        // then - the attach is abandoned and nothing is resent
+        do {
+            _ = try await attaching.value
+            XCTFail("the attach must be abandoned")
+        } catch {
+            XCTAssertEqual((error as? YorkieError)?.code, .errClientNotActivated, "\(error)")
+        }
+        XCTAssertEqual(resent, 0)
+    }
+}
+
+private final class FailingInjector: AuthTokenInjector, @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+    private let error: Error
+
+    init(error: Error) { self.error = error }
+
+    var callCount: Int { self.lock.withLock { self.calls } }
+
+    func getToken(reason: String?) async throws -> String {
+        self.lock.withLock { self.calls += 1 }
+        throw self.error
+    }
 }
