@@ -2,7 +2,7 @@ version: '3.3'
 
 services:
   yorkie:
-    image: 'yorkieteam/yorkie:0.7.29'
+    image: 'yorkieteam/yorkie:0.7.30'
     container_name: 'yorkie'
 #    command: ['server', '--enable-pprof']
     restart: always
