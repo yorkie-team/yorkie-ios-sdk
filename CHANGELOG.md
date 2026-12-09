@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 This file was reconstructed from the project's [GitHub Releases](https://github.com/yorkie-team/yorkie-ios-sdk/releases).
 
+## [v0.7.30] - 2026-12-08
+
+> **Not ported.** Sending the last local change before a keepalive deactivate (yorkie-js-sdk#1572) is not applicable: iOS has no keepalive `deactivate` or `detach` (a browser `fetch` option for `pagehide` and the back/forward cache), so there is no teardown that races the last detach.
+
+### Fixed
+
+- Retry attach once after refreshing an expired auth token. A long-lived client replaces its token only when a request is refused, so an idle client, or one whose device slept, used to fail its next attach with the 401 and leave the retry to the app. `attach` now resends its RPC once under the new token. The injector's rejection and a second 401 are thrown as before. `detach`, `remove`, `sync` and `deactivate` still rethrow in https://github.com/yorkie-team/yorkie-ios-sdk/pull/284
+
 ## [v0.7.29] - 2026-11-27
 
 > **Behavioural change — remote Increase.** A pulled change whose Increase carries a value that is not a primitive, or a delta the counter refuses (for example a string), is now skipped with a warning instead of failing the whole pack and holding the checkpoint, as the Go server and the JS SDK do. A local `update`, undo and redo still throw, and an Increase whose target is missing or is not a counter still fails for every source. A non-primitive value in a local `update` or undo now throws `errInvalidArgument` instead of `errUnexpected`.
