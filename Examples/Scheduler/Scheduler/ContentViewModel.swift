@@ -49,6 +49,11 @@ class ViewModel {
             try await self.client.activate()
 
             let doc = try await client.attach(self.document)
+            if doc.getRoot().content == nil {
+                try doc.update({ root, _ in
+                    root.content = JSONArray()
+                }, "create default content if not exists")
+            }
             self.updateScheduler(from: doc)
             self.state = .success
 
@@ -61,8 +66,11 @@ class ViewModel {
     func watch() async {
         self.document.subscribe { [weak self] event, document in
             guard let self else { return }
-            if case .syncStatusChanged = event.type {
+            switch event.type {
+            case .syncStatusChanged, .localChange, .remoteChange:
                 self.updateScheduler(from: document)
+            default:
+                break
             }
         }
     }
