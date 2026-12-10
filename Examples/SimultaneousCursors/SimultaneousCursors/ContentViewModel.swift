@@ -26,7 +26,7 @@ class ContentViewModel {
     let height = UIScreen.current!.bounds.size.height
 
     @ObservationIgnored private var client: Client
-    @ObservationIgnored private let document: Document
+    @ObservationIgnored private let document: Yorkie.Document
     @ObservationIgnored var presenecs = [Presence]()
     var paths: [String: [CGPoint]] = [:]
     var drawingNames: [String] = []
@@ -43,7 +43,7 @@ class ContentViewModel {
     init() {
         print(Constant.serverAddress)
         self.client = Client(Constant.serverAddress)
-        self.document = Document(key: Constant.documentKey)
+        self.document = Yorkie.Document(key: Constant.documentKey)
     }
 
     func initializeClient(with name: String) async {
