@@ -54,6 +54,29 @@ final class GCProducerRuleTests: XCTestCase {
     }
 
     @MainActor
+    func test_append_after_a_seen_tail_removal_anchors_on_the_last_live_slot() throws {
+        let (server, repA, repB, repC) = try trio()
+        try advUpdate(repB) { $0.remove(at: 2) }
+        try advSync(server, gc: true, repB)
+        try window(server, repA, repC)
+        try advUpdate(repA) { $0.append("d") }
+        try deliver(server, repA, repB, repC)
+        XCTAssertEqual(advArr(repC), "[\"a\",\"b\",\"d\"]")
+    }
+
+    @MainActor
+    func test_moveLast_after_a_seen_tail_removal_anchors_on_the_last_live_slot() throws {
+        let (server, repA, repB, repC) = try trio()
+        try advUpdate(repB) { $0.remove(at: 2) }
+        try advSync(server, gc: true, repB)
+        try window(server, repA, repC)
+        let first = try advID(repA, 0)
+        try advUpdate(repA) { try $0.moveLast(id: first) }
+        try deliver(server, repA, repB, repC)
+        XCTAssertEqual(advArr(repC), "[\"b\",\"a\"]")
+    }
+
+    @MainActor
     func test_LWW_loser_slot_carries_the_winning_move_on_every_replica() throws {
         let (server, repA, repB, _) = try trio()
         // Concurrent moves. Whichever loses leaves a dead slot whose removedAt must be the winning
@@ -99,7 +122,7 @@ final class GCProducerRuleTests: XCTestCase {
         try advUpdate(repA) { try move($0, stale, ids) }
         XCTAssertEqual(advPendingOps(repA).count, 0, "\(name) of a seen-removed target must produce nothing")
         try self.deliver(server, repA, repB, repC)
-        XCTAssertEqual(advArr(repC), "[\"repA\",\"repC\"]", name)
+        XCTAssertEqual(advArr(repC), "[\"a\",\"c\"]", name)
     }
 
     /// The by-ID anchors: a prev this replica has seen removed re-resolves to the nearest live
@@ -125,5 +148,21 @@ final class GCProducerRuleTests: XCTestCase {
             XCTFail("\(name): unexpected operation \(String(describing: ops.first))")
         }
         try self.deliver(server, repA, repB, repC)
+    }
+
+    /// The order change accepted as K1. An append made after a seen tail removal anchors on the last
+    /// live slot, so it lands before a concurrent, older insert at that slot. Without the rule it
+    /// anchors on the tombstone and lands after it: ["a","b","y","e"].
+    @MainActor
+    func test_append_order_after_a_seen_tail_removal_K1() throws {
+        let (server, repA, repB, repC) = try trio()
+        try advUpdate(repB) { $0.remove(at: 2) }
+        try advSync(server, gc: true, repB)
+        let second = try advID(repC, 1)
+        try advUpdate(repC) { try $0.insertAfter(previousID: second, value: "y") }
+        try advSync(server, gc: true, repA)
+        try advUpdate(repA) { $0.append("e") }
+        try deliver(server, repA, repB, repC)
+        XCTAssertEqual(advArr(repC), "[\"a\",\"b\",\"e\",\"y\"]")
     }
 }

@@ -309,7 +309,7 @@ public class JSONArray: CustomDebugStringConvertible {
     /// - Returns: The number of elements.
     @discardableResult
     private func pushInternal(_ value: Any) -> Int {
-        let appendedElement = try? self.insertAfterInternal(previousCreatedAt: self.target.getLastCreatedAt(), value: value)
+        let appendedElement = try? self.insertAfterInternal(previousCreatedAt: self.target.getLastLiveCreatedAt(), value: value)
         guard appendedElement != nil else {
             return Self.notAppend
         }
@@ -400,7 +400,7 @@ public class JSONArray: CustomDebugStringConvertible {
      */
     private func moveLastInternal(createdAt: TimeTicket) throws {
         let ticket = self.context.issueTimeTicket
-        let last = self.target.getLastCreatedAt()
+        let last = self.target.getLastLiveCreatedAt()
         try self.registerMove(createdAt: createdAt, prevCreatedAt: last, executedAt: ticket)
         let operation = MoveOperation(parentCreatedAt: self.target.createdAt, previousCreatedAt: last, createdAt: createdAt, executedAt: ticket)
         self.context.push(operation: operation)

@@ -177,6 +177,14 @@ class CRDTArray: CRDTContainer {
     }
 
     /**
+     * `getLastLiveCreatedAt` returns the POSITION `createdAt` of the last live slot, or the head's
+     * when the array has no live element. Producers anchor on it, never on a slot seen removed.
+     */
+    func getLastLiveCreatedAt() -> TimeTicket {
+        return self.elements.getLastLiveCreatedAt()
+    }
+
+    /**
      * `posCreatedAt` returns the current position node key for the element identified by `elemCreatedAt`.
      *
      * Mirrors the JS `posCreatedAt(elemCreatedAt)` — converts element identity to

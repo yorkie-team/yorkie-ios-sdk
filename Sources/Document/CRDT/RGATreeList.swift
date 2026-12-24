@@ -711,6 +711,21 @@ class RGATreeList {
         return self.last.positionCreatedAt
     }
 
+    /// Returns the POSITION `createdAt` of the last LIVE slot, or the dummy head's when the list has
+    /// no live element.
+    ///
+    /// Unlike ``getLastCreatedAt()``, never a tail slot this replica has seen removed (a tombstone
+    /// or a dead position slot): a peer may already have collected it, so an operation produced
+    /// here must not name it ("seen implies never referenced again", Yorkie's
+    /// `docs/design/garbage-collection.md`). The index tree weighs only live elements, so the
+    /// node at `length - 1` is the last live element's position node.
+    func getLastLiveCreatedAt() -> TimeTicket {
+        guard self.length > 0, let node = try? self.getNode(index: self.length - 1) else {
+            return self.dummyHead.positionCreatedAt
+        }
+        return node.positionCreatedAt
+    }
+
     /// Returns the dummy head's element.
     func getHead() -> CRDTElement {
         return self.dummyHead.value
