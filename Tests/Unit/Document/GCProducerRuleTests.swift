@@ -150,6 +150,52 @@ final class GCProducerRuleTests: XCTestCase {
         try self.deliver(server, repA, repB, repC)
     }
 
+    @MainActor
+    func test_insertAfter_with_a_seen_removed_anchor_names_the_nearest_live_slot() throws {
+        try self.assertAnchorNamesNearestLiveSlot("insertAfter") { arr, anchor, _ in try arr.insertAfter(previousID: anchor, value: "z") }
+    }
+
+    @MainActor
+    func test_insertBefore_with_a_seen_removed_anchor_names_the_nearest_live_slot() throws {
+        try self.assertAnchorNamesNearestLiveSlot("insertBefore") { arr, anchor, _ in try arr.insertBefore(nextID: anchor, value: "z") }
+    }
+
+    @MainActor
+    func test_moveAfter_with_a_seen_removed_anchor_names_the_nearest_live_slot() throws {
+        try self.assertAnchorNamesNearestLiveSlot("moveAfter") { arr, anchor, ids in
+            try arr.moveAfter(previousID: anchor, id: ids[2])
+        }
+    }
+
+    @MainActor
+    func test_moveBefore_with_a_seen_removed_anchor_names_the_nearest_live_slot() throws {
+        try self.assertAnchorNamesNearestLiveSlot("moveBefore") { arr, anchor, ids in
+            try arr.moveBefore(nextID: anchor, id: ids[2])
+        }
+    }
+
+    /// The decided divergence from JS (which falls back to the raw id): a previous element that is
+    /// no longer held at all, because it was collected, still throws on `moveAfter`, and the failed
+    /// update leaves no pending operation.
+    @MainActor
+    func test_moveAfter_with_a_purged_anchor_throws_and_leaves_no_pending_op() throws {
+        let (server, repA, repB, repC) = try trio()
+        let purged = try advID(repA, 1)
+        let live = try advID(repA, 2)
+        try advUpdate(repB) { $0.remove(at: 1) }
+        try advSync(server, gc: true, repB)
+        for _ in 0 ..< 3 {
+            try advSync(server, gc: true, repA, repB, repC)
+        }
+        XCTAssertEqual(repA.doc.getGarbageLength(), 0, "a must have collected the removal")
+        let array = try advCRDTArray(repA)
+        XCTAssertNil(array.getByID(createdAt: purged), "the removed element must be purged")
+
+        XCTAssertThrowsError(try advUpdate(repA) { try $0.moveAfter(previousID: purged, id: live) })
+        XCTAssertEqual(advPendingOps(repA).count, 0)
+        XCTAssertEqual(advArr(repA), "[\"a\",\"c\"]")
+    }
+
     /// The order change accepted as K1. An append made after a seen tail removal anchors on the last
     /// live slot, so it lands before a concurrent, older insert at that slot. Without the rule it
     /// anchors on the tombstone and lands after it: ["a","b","y","e"].

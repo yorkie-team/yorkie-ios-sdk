@@ -85,6 +85,34 @@ final class GCSeenDeadTests: XCTestCase {
         }
     }
 
+    /// I1 for a moveAfter LWW loser. A and B move "a" concurrently and B's move wins. B applies A's
+    /// move after its own; the loser slot's removedAt must be the winner's ticket, which A has not
+    /// seen, so minVV covering A's move does not let B purge the slot A still holds "a" in and
+    /// inserts after.
+    @MainActor
+    func test_move_loser_slot_is_not_purged_while_live_elsewhere() throws {
+        try self.seenPaired { gc in
+            let server = AdvServer()
+            let cs = newAdvClients(2)
+            let (repA, repB) = (cs[0], cs[1])
+            try advSetArray(repA, ["a", "b", "c"])
+            try self.syncAll(server, rounds: 2, gc: gc, repA, repB)
+
+            try advUpdate(repA) { try $0.moveAfterByIndex(prevIndex: 2, targetIndex: 0) }
+            try advUpdate(repB) { try $0.moveAfterByIndex(prevIndex: 1, targetIndex: 0) }
+            try server.sync(repA, gc: gc)
+            // B pulls A's losing move, then reports it: minVV covers A's move.
+            try self.syncAll(server, rounds: 2, gc: gc, repB)
+
+            // A has not pulled B's move: "a" is live in A's slot, at the end.
+            let last = try advID(repA, 2)
+            try advUpdate(repA) { try $0.insertAfter(previousID: last, value: "z") }
+            try self.syncAll(server, rounds: 3, gc: gc, repA, repB)
+            XCTAssertEqual(repA.doc.toSortedJSON(), "{\"arr\":[\"b\",\"a\",\"c\",\"z\"]}")
+            self.expectConverged(repA, repB)
+        }
+    }
+
     /// I2 for the by-ID APIs. A captures the ticket of "b" before B removes it, sees the removal,
     /// and then passes the stale ticket while C has already purged "b". A move of a dead target is
     /// dropped, and a dead anchor re-resolves to its nearest live neighbour.
@@ -110,5 +138,25 @@ final class GCSeenDeadTests: XCTestCase {
             try self.syncAll(server, rounds: 3, gc: gc, repA, repB, repC)
             self.expectConverged(repA, repB, repC)
         }
+    }
+
+    @MainActor
+    func test_stale_ticket_after_a_seen_removal_insertAfter_anchor() throws {
+        try self.assertStaleTicket("insertAfter anchor") { arr, stale, _ in try arr.insertAfter(previousID: stale, value: "z") }
+    }
+
+    @MainActor
+    func test_stale_ticket_after_a_seen_removal_insertBefore_anchor() throws {
+        try self.assertStaleTicket("insertBefore anchor") { arr, stale, _ in try arr.insertBefore(nextID: stale, value: "z") }
+    }
+
+    @MainActor
+    func test_stale_ticket_after_a_seen_removal_moveAfter_anchor() throws {
+        try self.assertStaleTicket("moveAfter anchor") { arr, stale, ids in try arr.moveAfter(previousID: stale, id: ids[2]) }
+    }
+
+    @MainActor
+    func test_stale_ticket_after_a_seen_removal_moveBefore_anchor() throws {
+        try self.assertStaleTicket("moveBefore anchor") { arr, stale, ids in try arr.moveBefore(nextID: stale, id: ids[0]) }
     }
 }
