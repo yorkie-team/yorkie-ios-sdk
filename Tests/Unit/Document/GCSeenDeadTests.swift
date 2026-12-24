@@ -141,6 +141,26 @@ final class GCSeenDeadTests: XCTestCase {
     }
 
     @MainActor
+    func test_stale_ticket_after_a_seen_removal_moveLast_target() throws {
+        try self.assertStaleTicket("moveLast target") { arr, stale, _ in try arr.moveLast(id: stale) }
+    }
+
+    @MainActor
+    func test_stale_ticket_after_a_seen_removal_moveFront_target() throws {
+        try self.assertStaleTicket("moveFront target") { arr, stale, _ in try arr.moveFront(id: stale) }
+    }
+
+    @MainActor
+    func test_stale_ticket_after_a_seen_removal_moveBefore_target() throws {
+        try self.assertStaleTicket("moveBefore target") { arr, stale, ids in try arr.moveBefore(nextID: ids[0], id: stale) }
+    }
+
+    @MainActor
+    func test_stale_ticket_after_a_seen_removal_moveAfter_target() throws {
+        try self.assertStaleTicket("moveAfter target") { arr, stale, ids in try arr.moveAfter(previousID: ids[0], id: stale) }
+    }
+
+    @MainActor
     func test_stale_ticket_after_a_seen_removal_insertAfter_anchor() throws {
         try self.assertStaleTicket("insertAfter anchor") { arr, stale, _ in try arr.insertAfter(previousID: stale, value: "z") }
     }

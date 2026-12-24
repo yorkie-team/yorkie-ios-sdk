@@ -319,6 +319,13 @@ public class JSONArray: CustomDebugStringConvertible {
         return self.target.length
     }
 
+    /// Returns whether this replica holds the element of the given creation time and has seen it
+    /// removed. An element that is not held at all is left to the lookup that follows, which reports
+    /// it as before.
+    private func isRemovedTarget(_ createdAt: TimeTicket) -> Bool {
+        return self.target.getByID(createdAt: createdAt)?.isRemoved == true
+    }
+
     /// Returns the position identity to anchor on for an insert or a move after the element of the
     /// given creation time.
     ///
@@ -345,6 +352,9 @@ public class JSONArray: CustomDebugStringConvertible {
      * after the previously created element.
      */
     private func moveBeforeInternal(nextCreatedAt: TimeTicket, createdAt: TimeTicket) throws {
+        // A target this replica has seen removed produces nothing, before a ticket is issued or
+        // the clone is touched: a peer may already have collected it.
+        guard !self.isRemovedTarget(createdAt) else { return }
         let ticket = self.context.issueTimeTicket
         let previousCreatedAt = try target.getPreviousCreatedAt(createdAt: nextCreatedAt)
         try self.registerMove(createdAt: createdAt, prevCreatedAt: previousCreatedAt, executedAt: ticket)
@@ -366,6 +376,9 @@ public class JSONArray: CustomDebugStringConvertible {
      * `this.target.posCreatedAt(previousCreatedAt)`.
      */
     private func moveAfterInternal(previousCreatedAt: TimeTicket, createdAt: TimeTicket) throws {
+        // A target this replica has seen removed produces nothing, before a ticket is issued or
+        // the clone is touched: a peer may already have collected it.
+        guard !self.isRemovedTarget(createdAt) else { return }
         // A previous element this replica has seen removed re-resolves to the nearest live element
         // before it; an unknown (purged) one still throws.
         let ticket = self.context.issueTimeTicket
@@ -412,6 +425,9 @@ public class JSONArray: CustomDebugStringConvertible {
      * at the first of array.
      */
     private func moveFrontInternal(createdAt: TimeTicket) throws {
+        // A target this replica has seen removed produces nothing, before a ticket is issued or
+        // the clone is touched: a peer may already have collected it.
+        guard !self.isRemovedTarget(createdAt) else { return }
         let ticket = self.context.issueTimeTicket
         let head = self.target.getHead()
         try self.registerMove(createdAt: createdAt, prevCreatedAt: head.createdAt, executedAt: ticket)
@@ -424,6 +440,9 @@ public class JSONArray: CustomDebugStringConvertible {
      * at the last of array.
      */
     private func moveLastInternal(createdAt: TimeTicket) throws {
+        // A target this replica has seen removed produces nothing, before a ticket is issued or
+        // the clone is touched: a peer may already have collected it.
+        guard !self.isRemovedTarget(createdAt) else { return }
         let ticket = self.context.issueTimeTicket
         let last = self.target.getLastLiveCreatedAt()
         try self.registerMove(createdAt: createdAt, prevCreatedAt: last, executedAt: ticket)
@@ -613,6 +632,11 @@ public class JSONArray: CustomDebugStringConvertible {
      */
     @discardableResult
     private func removeInternal(byID createdAt: TimeTicket) throws -> CRDTElement {
+        // An element this replica has seen removed is removed already: a Remove would name a slot a
+        // peer may have collected. The held element is returned, as a no-op.
+        if let held = self.target.getByID(createdAt: createdAt), held.isRemoved {
+            return held
+        }
         let ticket = self.context.issueTimeTicket
         let removed = try self.target.delete(createdAt: createdAt, executedAt: ticket)
 

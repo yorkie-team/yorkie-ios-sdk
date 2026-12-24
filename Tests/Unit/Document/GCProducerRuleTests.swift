@@ -125,6 +125,38 @@ final class GCProducerRuleTests: XCTestCase {
         XCTAssertEqual(advArr(repC), "[\"a\",\"c\"]", name)
     }
 
+    @MainActor
+    func test_moveLast_of_a_seen_removed_target_is_a_no_op() throws {
+        try self.assertTargetIsNoOp("moveLast") { arr, target, _ in try arr.moveLast(id: target) }
+    }
+
+    @MainActor
+    func test_moveFront_of_a_seen_removed_target_is_a_no_op() throws {
+        try self.assertTargetIsNoOp("moveFront") { arr, target, _ in try arr.moveFront(id: target) }
+    }
+
+    @MainActor
+    func test_moveBefore_of_a_seen_removed_target_is_a_no_op() throws {
+        try self.assertTargetIsNoOp("moveBefore") { arr, target, ids in
+            try arr.moveBefore(nextID: ids[0], id: target)
+        }
+    }
+
+    @MainActor
+    func test_moveAfter_of_a_seen_removed_target_is_a_no_op() throws {
+        try self.assertTargetIsNoOp("moveAfter") { arr, target, ids in
+            try arr.moveAfter(previousID: ids[0], id: target)
+        }
+    }
+
+    @MainActor
+    func test_deleteByID_of_a_seen_removed_target_is_a_no_op() throws {
+        try self.assertTargetIsNoOp("deleteByID") { arr, target, _ in
+            // Decision 3: an already-removed element returns the held element, as JS does.
+            XCTAssertNotNil(arr.remove(byID: target))
+        }
+    }
+
     /// The by-ID anchors: a prev this replica has seen removed re-resolves to the nearest live
     /// element before it, as a removed next already does.
     @MainActor
