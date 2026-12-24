@@ -76,6 +76,27 @@ final class GCProducerRuleTests: XCTestCase {
         XCTAssertEqual(advArr(repC), "[\"b\",\"a\"]")
     }
 
+    /// K2 is an open decision upstream: these two pin the unchanged behaviour.
+    @MainActor
+    func test_set_on_an_unmoved_element_stays_ArraySet() throws {
+        let (_, repA, _, _) = try trio()
+        try advUpdate(repA) { try $0.setValue(index: 1, value: 7) }
+        let ops = advPendingOps(repA)
+        XCTAssertEqual(ops.count, 1)
+        XCTAssertTrue(ops[0] is ArraySetOperation)
+    }
+
+    @MainActor
+    func test_set_on_a_moved_element_stays_ArraySet() throws {
+        let (_, repA, _, _) = try trio()
+        try advUpdate(repA) { try $0.moveAfterByIndex(prevIndex: 2, targetIndex: 0) }
+        try advUpdate(repA) { try $0.setValue(index: 1, value: 7) }
+        let ops = advPendingOps(repA)
+        XCTAssertEqual(ops.count, 2)
+        XCTAssertTrue(ops[0] is MoveOperation)
+        XCTAssertTrue(ops[1] is ArraySetOperation)
+    }
+
     @MainActor
     func test_LWW_loser_slot_carries_the_winning_move_on_every_replica() throws {
         let (server, repA, repB, _) = try trio()
