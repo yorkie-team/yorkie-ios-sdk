@@ -1,0 +1,129 @@
+/*
+ * Copyright 2026 The Yorkie Authors. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import XCTest
+@testable import Yorkie
+
+/// Ports `packages/sdk/test/unit/document/gc_producer_rule_test.ts` from yorkie-js-sdk v0.7.31
+/// (yorkie-js-sdk#1580), itself a port of Go's `gc_producer_rule_test.go`: once a replica has
+/// seen a node dead, it never names that node in an operation it produces. Each test builds the
+/// window in which a peer has already collected a node while the producer has seen its removal
+/// but not collected it yet (yorkie#2443), then has the producer emit the operation that used to
+/// name the node.
+final class GCProducerRuleTests: XCTestCase {
+    /// Three clients that all hold arr = ["a", "b", "c"].
+    @MainActor
+    private func trio() throws -> (AdvServer, AdvClient, AdvClient, AdvClient) {
+        let server = AdvServer()
+        let cs = newAdvClients(3)
+        try advSetArray(cs[0], ["a", "b", "c"])
+        for _ in 0 ..< 2 {
+            try advSync(server, gc: true, cs[0], cs[1], cs[2])
+        }
+        return (server, cs[0], cs[1], cs[2])
+    }
+
+    /// Run after the removal reached the server: `c` collects it while `a` has applied it but has
+    /// not collected it yet.
+    @MainActor
+    private func window(_ server: AdvServer, _ repA: AdvClient, _ repC: AdvClient) throws {
+        try advSync(server, gc: true, repA, repC, repA, repC)
+        XCTAssertEqual(repC.doc.getGarbageLength(), 0, "c must have collected the removal")
+        XCTAssertGreaterThan(repA.doc.getGarbageLength(), 0, "a must hold the removal uncollected")
+    }
+
+    /// Pushes a's change and has b and c apply it, then checks that all three converge.
+    @MainActor
+    private func deliver(_ server: AdvServer, _ repA: AdvClient, _ repB: AdvClient, _ repC: AdvClient) throws {
+        try advSync(server, gc: true, repA, repB, repC, repA, repB, repC)
+        XCTAssertEqual(advArr(repB), advArr(repA))
+        XCTAssertEqual(advArr(repC), advArr(repA))
+    }
+
+    @MainActor
+    func test_LWW_loser_slot_carries_the_winning_move_on_every_replica() throws {
+        let (server, repA, repB, _) = try trio()
+        // Concurrent moves. Whichever loses leaves a dead slot whose removedAt must be the winning
+        // move on both replicas, and in a snapshot.
+        try advUpdate(repA) { try $0.moveAfterByIndex(prevIndex: 2, targetIndex: 0) }
+        try advUpdate(repB) { try $0.moveAfterByIndex(prevIndex: 1, targetIndex: 0) }
+        try advSync(server, gc: false, repA, repB, repA)
+        XCTAssertEqual(advArr(repB), advArr(repA))
+
+        let arrA = try advCRDTArray(repA)
+        let arrB = try advCRDTArray(repB)
+        var slotsA = advDeadSlots(arrA)
+        var slotsB = advDeadSlots(arrB)
+        XCTAssertEqual(slotsA.count, 2, "first slot and the loser slot")
+
+        // A snapshot keeps each dead slot's removedAt.
+        for client in [repA, repB] {
+            let bytes = try Converter.objectToBytes(obj: client.doc.getRootObject())
+            let object = try Converter.bytesToObject(bytes: bytes)
+            let restored = try XCTUnwrap(object.get(key: "arr") as? CRDTArray)
+            XCTAssertEqual(advDeadSlots(restored), try advDeadSlots(advCRDTArray(client)))
+        }
+
+        // The first slot dies with whichever move a replica applies first, so its removedAt differs
+        // and either is sound. The loser slot must carry the winner on both.
+        for element in arrA {
+            slotsA.removeValue(forKey: element.createdAt.toIDString)
+            slotsB.removeValue(forKey: element.createdAt.toIDString)
+        }
+        XCTAssertEqual(slotsA.count, 1)
+        XCTAssertEqual(slotsB, slotsA)
+        _ = arrB
+    }
+
+    @MainActor
+    private func assertTargetIsNoOp(_ name: String, _ move: @escaping (JSONArray, TimeTicket, [TimeTicket]) throws -> Void) throws {
+        let (server, repA, repB, repC) = try trio()
+        let ids = try [advID(repA, 0), advID(repA, 1), advID(repA, 2)]
+        let stale = ids[1]
+        try advUpdate(repB) { $0.remove(at: 1) }
+        try advSync(server, gc: true, repB)
+        try window(server, repA, repC)
+        try advUpdate(repA) { try move($0, stale, ids) }
+        XCTAssertEqual(advPendingOps(repA).count, 0, "\(name) of a seen-removed target must produce nothing")
+        try self.deliver(server, repA, repB, repC)
+        XCTAssertEqual(advArr(repC), "[\"repA\",\"repC\"]", name)
+    }
+
+    /// The by-ID anchors: a prev this replica has seen removed re-resolves to the nearest live
+    /// element before it, as a removed next already does.
+    @MainActor
+    private func assertAnchorNamesNearestLiveSlot(_ name: String, _ op: @escaping (JSONArray, TimeTicket, [TimeTicket]) throws -> Void) throws {
+        let (server, repA, repB, repC) = try trio()
+        let ids = try [advID(repA, 0), advID(repA, 1), advID(repA, 2)]
+        let stale = ids[1]
+        try advUpdate(repB) { $0.remove(at: 1) }
+        try advSync(server, gc: true, repB)
+        try window(server, repA, repC)
+        // "a" is the nearest live element before the removed "b".
+        let live = try advCRDTArray(repA).posCreatedAt(elemCreatedAt: advID(repA, 0))
+        try advUpdate(repA) { try op($0, stale, ids) }
+        let ops = advPendingOps(repA)
+        XCTAssertEqual(ops.count, 1, name)
+        if let add = ops.first as? AddOperation {
+            XCTAssertEqual(add.previousCreatedAt.toIDString, live.toIDString, name)
+        } else if let move = ops.first as? MoveOperation {
+            XCTAssertEqual(move.previousCreatedAt.toIDString, live.toIDString, name)
+        } else {
+            XCTFail("\(name): unexpected operation \(String(describing: ops.first))")
+        }
+        try self.deliver(server, repA, repB, repC)
+    }
+}
