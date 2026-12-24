@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 This file was reconstructed from the project's [GitHub Releases](https://github.com/yorkie-team/yorkie-ios-sdk/releases).
 
+## [v0.7.31] - 2026-12-24
+
+> **Behavioural change — append order after a removed tail.** An `append` (and `moveLast`) made after this replica has seen the tail of an array removed now anchors on the last live element instead of on the removed one, so it lands before a concurrent, older insert at that slot: `["a", "b", "e", "y"]` instead of `["a", "b", "y", "e"]`. Where such an append lands next to a concurrent insert therefore depends on the version of the client that made it (the JS SDK and the Go server and SDK order it like this from 0.7.31). Replicas still converge on one order.
+
+> **Behavioural change — stale by-ID calls.** `moveBefore`, `moveAfter`, `moveFront` and `moveLast` of an element this replica has seen removed, and a repeated `remove(byID:)` of one, now produce nothing instead of an operation that a peer which already collected the element cannot apply. `remove(byID:)` still returns the element it holds. A previous element that was seen removed, passed to `insertAfter` or `moveAfter`, now resolves to the nearest live element before it, and `insertAfter`, `insertIntegerAfter` and `splice` now anchor a previous element that was moved on its current slot instead of its first, dead, slot.
+
+> **Not ported.** The `@yorkie-js/widgets` `<yorkie-comments>` element (yorkie-js-sdk#1581) is a browser Custom Element in a JS-only package and touches no SDK source.
+
+### Fixed
+
+- Never anchor array operations on slots this replica has seen removed. `append` and `moveLast` anchored on the last node, which can be a tombstone or a dead position slot; a peer or the server that had already collected it failed with `child not found` (yorkie#2443). A move of a concurrent loser now stamps its dead slot with the winning move, so every replica agrees on when it may be collected. Behaves as yorkie-js-sdk 0.7.31 (yorkie-js-sdk#1580) and server 0.7.31 (yorkie#2445); the wire format is unchanged in https://github.com/yorkie-team/yorkie-ios-sdk/pull/286
+
 ## [v0.7.30] - 2026-12-08
 
 > **Not ported.** Sending the last local change before a keepalive deactivate (yorkie-js-sdk#1572) is not applicable: iOS has no keepalive `deactivate` or `detach` (a browser `fetch` option for `pagehide` and the back/forward cache), so there is no teardown that races the last detach.
