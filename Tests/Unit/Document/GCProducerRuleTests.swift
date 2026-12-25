@@ -89,8 +89,10 @@ final class GCProducerRuleTests: XCTestCase {
     @MainActor
     func test_set_on_a_moved_element_stays_ArraySet() throws {
         let (_, repA, _, _) = try trio()
+        let moved = try advID(repA, 0)
         try advUpdate(repA) { try $0.moveAfterByIndex(prevIndex: 2, targetIndex: 0) }
-        try advUpdate(repA) { try $0.setValue(index: 1, value: 7) }
+        XCTAssertEqual(try advID(repA, 2), moved)
+        try advUpdate(repA) { try $0.setValue(index: 2, value: 7) }
         let ops = advPendingOps(repA)
         XCTAssertEqual(ops.count, 2)
         XCTAssertTrue(ops[0] is MoveOperation)

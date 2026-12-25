@@ -16,7 +16,7 @@ This file was reconstructed from the project's [GitHub Releases](https://github.
 
 ### Fixed
 
-- Never anchor array operations on slots this replica has seen removed. `append` and `moveLast` anchored on the last node, which can be a tombstone or a dead position slot; a peer or the server that had already collected it failed with `child not found` (yorkie#2443). A move of a concurrent loser now stamps its dead slot with the winning move, so every replica agrees on when it may be collected. Behaves as yorkie-js-sdk 0.7.31 (yorkie-js-sdk#1580) and server 0.7.31 (yorkie#2445); the wire format is unchanged in https://github.com/yorkie-team/yorkie-ios-sdk/pull/286
+- Do not anchor `append`, `moveLast`, `insertAfter`, `insertIntegerAfter`, `splice` and the moves on slots this replica has seen removed. `append` and `moveLast` anchored on the last node, which can be a tombstone or a dead position slot; a peer or the server that had already collected it failed with `child not found` (yorkie#2443). `setValue` (`ArraySet`) on a moved element still names the element's first slot, as in yorkie-js-sdk, so yorkie#2443 is not fully resolved. A move of a concurrent loser now stamps its dead slot with the winning move, so every replica agrees on when it may be collected. Behaves as yorkie-js-sdk 0.7.31 (yorkie-js-sdk#1580) and server 0.7.31 (yorkie#2445); the wire format is unchanged in https://github.com/yorkie-team/yorkie-ios-sdk/pull/286
 
 ## [v0.7.30] - 2026-12-08
 
