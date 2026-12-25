@@ -404,7 +404,10 @@ class RGATreeList {
     /// - **LWW winner**: Creates a new position node at `prevCreatedAt`, wires up the entry,
     ///   kills the old position node (sets `positionRemovedAt`), and returns it for GC.
     /// - **LWW loser**: Creates a bare dead position node at `prevCreatedAt` (no entry,
-    ///   `positionRemovedAt = executedAt`), refreshes its index weight, and returns it for GC.
+    ///   `positionRemovedAt = entry.posMovedAt`, the WINNING move's ticket), refreshes its index
+    ///   weight, and returns it for GC. The loser's own ticket would let a peer collect the slot
+    ///   too early, while a replica that applied this move before the winner still holds the
+    ///   element there, and a later operation naming the slot then fails (`ErrChangeApplyFailed`).
     ///   Returns a `nil` dead node only when the node was already processed (idempotency check).
     ///
     /// No cascade re-linking is performed — that is not in the JS specification.
@@ -434,7 +437,12 @@ class RGATreeList {
         if let posMovedAt = entry.posMovedAt, !executedAt.after(posMovedAt) {
             // Still create a bare dead position node so GC pairs are complete.
             let deadPosNode = try self.insertPositionAfter(prevPositionCreatedAt: prevCreatedAt, executedAt: executedAt)
-            deadPosNode.markDead(at: executedAt)
+            // The slot dies with the WINNING move, not this one: a replica that applied this move
+            // before the winner still holds the element here until the winner arrives, so only a
+            // vector that covers the winner certifies the slot dead everywhere. Stamping the
+            // loser's own ticket let a peer collect it early and made replicas disagree on the
+            // slot's `removedAt`.
+            deadPosNode.markDead(at: posMovedAt)
             self.nodeMapByIndex.updateWeight(deadPosNode.indexNode)
             return RGATreeListMove(deadNode: deadPosNode, movedDiff: DataSize(data: 0, meta: 0))
         }
@@ -701,6 +709,21 @@ class RGATreeList {
     /// mirroring the JS `getLastCreatedAt()` which calls `this.last.getPositionCreatedAt()`.
     func getLastCreatedAt() -> TimeTicket {
         return self.last.positionCreatedAt
+    }
+
+    /// Returns the POSITION `createdAt` of the last LIVE slot, or the dummy head's when the list has
+    /// no live element.
+    ///
+    /// Unlike ``getLastCreatedAt()``, never a tail slot this replica has seen removed (a tombstone
+    /// or a dead position slot): a peer may already have collected it, so an operation produced
+    /// here must not name it ("seen implies never referenced again", Yorkie's
+    /// `docs/design/garbage-collection.md`). The index tree weighs only live elements, so the
+    /// node at `length - 1` is the last live element's position node.
+    func getLastLiveCreatedAt() -> TimeTicket {
+        guard self.length > 0, let node = try? self.getNode(index: self.length - 1) else {
+            return self.dummyHead.positionCreatedAt
+        }
+        return node.positionCreatedAt
     }
 
     /// Returns the dummy head's element.
