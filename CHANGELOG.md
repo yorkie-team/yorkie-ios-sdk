@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 This file was reconstructed from the project's [GitHub Releases](https://github.com/yorkie-team/yorkie-ios-sdk/releases).
 
+## [v0.7.32] - 2026-12-30
+
+> **Not ported.** The `@yorkie-js/widgets` `<yorkie-counter>` (yorkie-js-sdk#1584) and `<yorkie-presence>` (yorkie-js-sdk#1587) elements are browser Custom Elements in a JS-only package and touch no SDK source.
+
+### Added
+
+- Expose `serverSeq` and `epoch` on `RevisionSummary`. They locate the state a revision was taken at (yorkie#2450 in yorkie v0.7.32), so a server can pass them to the Admin API `ListChanges` to list the changes made since. Both are `0` for revisions created by servers before v0.7.32, which means no anchor in https://github.com/yorkie-team/yorkie-ios-sdk/pull/287
+
 ## [v0.7.31] - 2026-12-24
 
 > **Behavioural change — append order after a removed tail.** An `append` (and `moveLast`) made after this replica has seen the tail of an array removed now anchors on the last live element instead of on the removed one, so it lands before a concurrent, older insert at that slot: `["a", "b", "e", "y"]` instead of `["a", "b", "y", "e"]`. Where such an append lands next to a concurrent insert therefore depends on the version of the client that made it (the JS SDK and the Go server and SDK order it like this from 0.7.31). Replicas still converge on one order.
