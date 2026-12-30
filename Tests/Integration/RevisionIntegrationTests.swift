@@ -59,6 +59,39 @@ final class RevisionIntegrationTests: XCTestCase {
     }
 
     @MainActor
+    func test_records_the_server_seq_and_epoch_a_revision_was_taken_at() async throws {
+        let docKey = "\(self.description)-\(Date().description)".toDocKey
+        let doc = Document(key: docKey)
+        let client = Client(self.rpcAddress)
+
+        try await client.activate()
+        try await client.attach(doc, [:], .manual)
+
+        try doc.update({ root, _ in root.k1 = "v1" }, "add k1")
+        try await client.sync()
+        let rev1 = try await client.createRevision(doc, label: "v1.0")
+
+        try doc.update({ root, _ in root.k2 = "v2" }, "add k2")
+        try await client.sync()
+        let rev2 = try await client.createRevision(doc, label: "v2.0")
+
+        // The anchor is the server_seq of the state each revision snapshots, so a later revision
+        // sits further along the same epoch.
+        XCTAssertGreaterThan(rev1.serverSeq, 0)
+        XCTAssertGreaterThan(rev2.serverSeq, rev1.serverSeq)
+        XCTAssertEqual(rev1.epoch, doc.getEpoch())
+        XCTAssertEqual(rev2.epoch, rev1.epoch)
+
+        let revisions = try await client.listRevisions(doc, pageSize: 1)
+        let listed = try XCTUnwrap(revisions.first)
+        XCTAssertEqual(listed.serverSeq, rev2.serverSeq)
+        XCTAssertEqual(listed.epoch, rev2.epoch)
+
+        try await client.detach(doc)
+        try await client.deactivate()
+    }
+
+    @MainActor
     func test_should_handle_revision_pagination() async throws {
         let docKey = "\(self.description)-\(Date().description)".toDocKey
         let doc = Document(key: docKey)

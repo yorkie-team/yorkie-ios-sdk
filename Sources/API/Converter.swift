@@ -2035,6 +2035,8 @@ extension Converter {
                                label: pbRevision.label,
                                description: pbRevision.description_p,
                                snapshot: pbRevision.snapshot,
-                               createdAt: createdAt)
+                               createdAt: createdAt,
+                               serverSeq: pbRevision.serverSeq,
+                               epoch: pbRevision.epoch)
     }
 }
