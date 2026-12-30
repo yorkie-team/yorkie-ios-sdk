@@ -34,4 +34,18 @@ public struct RevisionSummary: Sendable {
     public let snapshot: String
     /// The time when this revision was created.
     public let createdAt: Date
+    /// The server sequence of the last change included in this revision's snapshot.
+    ///
+    /// Together with ``epoch``, it anchors the revision in the document's change history: changes
+    /// after this revision are those with a larger server sequence within the same ``epoch``.
+    ///
+    /// It is `0` for revisions created by a server older than v0.7.32, which did not record the anchor.
+    public let serverSeq: Int64
+    /// The document's compaction epoch when this revision was taken.
+    ///
+    /// A ``serverSeq`` is only meaningful within its epoch: once the document is compacted, the epoch
+    /// changes and the history before it is gone.
+    ///
+    /// It is `0` for revisions created by a server older than v0.7.32.
+    public let epoch: Int64
 }

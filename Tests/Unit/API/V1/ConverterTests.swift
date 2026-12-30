@@ -645,4 +645,50 @@ class ConverterTests: XCTestCase {
         XCTAssertTrue(restored.isUndoRedo)
         XCTAssertTrue(restored.wasMintedAsPresencePatch)
     }
+
+    // MARK: - RevisionSummary (yorkie-js-sdk revision_converter_test.ts)
+
+    func test_revision_summary_carries_the_server_seq_and_epoch_anchor() {
+        var pbRevision = PbRevisionSummary()
+        pbRevision.id = "rev-1"
+        pbRevision.label = "v1"
+        pbRevision.description_p = "first"
+        pbRevision.snapshot = "{\"counter\":1}"
+        pbRevision.createdAt.seconds = 1_781_222_400
+        pbRevision.serverSeq = 42
+        pbRevision.epoch = 3
+
+        let revision = Converter.fromRevisionSummary(pbRevision)
+
+        XCTAssertEqual(revision.id, "rev-1")
+        XCTAssertEqual(revision.label, "v1")
+        XCTAssertEqual(revision.description, "first")
+        XCTAssertEqual(revision.snapshot, "{\"counter\":1}")
+        XCTAssertEqual(revision.createdAt, Date(timeIntervalSince1970: 1_781_222_400))
+        XCTAssertEqual(revision.serverSeq, 42)
+        XCTAssertEqual(revision.epoch, 3)
+    }
+
+    func test_revision_summary_keeps_int64_values_beyond_the_double_safe_range_exact() {
+        let big = (Int64(1) << 53) + 1
+        var pbRevision = PbRevisionSummary()
+        pbRevision.serverSeq = big
+        pbRevision.epoch = big
+
+        let revision = Converter.fromRevisionSummary(pbRevision)
+
+        XCTAssertEqual(revision.serverSeq, big)
+        XCTAssertEqual(revision.epoch, big)
+    }
+
+    /// A server older than v0.7.32 does not send the fields.
+    func test_revision_summary_defaults_the_anchor_to_zero_when_the_server_omits_it() {
+        var pbRevision = PbRevisionSummary()
+        pbRevision.id = "rev-old"
+
+        let revision = Converter.fromRevisionSummary(pbRevision)
+
+        XCTAssertEqual(revision.serverSeq, 0)
+        XCTAssertEqual(revision.epoch, 0)
+    }
 }

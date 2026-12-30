@@ -11,8 +11,8 @@ jobs:
     runs-on: macos-latest
     
     env:
-      # yorkie server v0.7.31
-      YORKIE_RB_URL: "https://raw.githubusercontent.com/Homebrew/homebrew-core/b9a83397286ace6fd6fc01d2acec8b896063d823/Formula/y/yorkie.rb"
+      # yorkie server v0.7.32
+      YORKIE_RB_URL: "https://raw.githubusercontent.com/Homebrew/homebrew-core/9ae387e90db96ad1e9fdc1cea281a9ac92101140/Formula/y/yorkie.rb"
         
     steps:
     - uses: maxim-lobanov/setup-xcode@v1

@@ -271,7 +271,12 @@ public struct Yorkie_V1_ChangePack: Sendable {
 
   public var changes: [Yorkie_V1_Change] = []
 
-  /// deprecated
+  /// min_synced_ticket is superseded by version_vector and is written by no
+  /// SDK and read by no server. It stays declared rather than `reserved`
+  /// because the repository gates proto changes on buf's FILE category, whose
+  /// FIELD_NO_DELETE fires on a removed number even when it is reserved.
+  ///
+  /// NOTE: This field was marked as deprecated in the .proto file.
   public var minSyncedTicket: Yorkie_V1_TimeTicket {
     get {_minSyncedTicket ?? Yorkie_V1_TimeTicket()}
     set {_minSyncedTicket = newValue}
@@ -348,6 +353,85 @@ public struct Yorkie_V1_Change: Sendable {
 
   fileprivate var _id: Yorkie_V1_ChangeID? = nil
   fileprivate var _presenceChange: Yorkie_V1_PresenceChange? = nil
+}
+
+/// ChangeDigest is the metadata of a stored change without its operations.
+public struct Yorkie_V1_ChangeDigest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var serverSeq: Int64 = 0
+
+  public var clientSeq: UInt32 = 0
+
+  public var lamport: Int64 = 0
+
+  public var actorID: Data = Data()
+
+  /// client_key is the key of the client the actor belongs to, or empty when
+  /// it is unknown or the change is a system change. A client key identifies
+  /// whoever activated a client with it, not an authenticated person.
+  public var clientKey: String = String()
+
+  /// system is true when the change is stamped with the initial actor: a
+  /// server-side write, a revision restore, compaction, or a client that
+  /// skipped SetActor.
+  public var system: Bool = false
+
+  /// compacted_base is true for a system change at server_seq 1 of a
+  /// compacted document, which is normally the change compaction writes.
+  public var compactedBase: Bool = false
+
+  public var message: String = String()
+
+  public var createdAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_createdAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_createdAt = newValue}
+  }
+  /// Returns true if `createdAt` has been explicitly set.
+  public var hasCreatedAt: Bool {self._createdAt != nil}
+  /// Clears the value of `createdAt`. Subsequent reads from it will return its default value.
+  public mutating func clearCreatedAt() {self._createdAt = nil}
+
+  /// operation_counts counts the change's operations by type. Keys are the
+  /// Operation body names: set, add, move, remove, edit, style, increase,
+  /// tree_edit, tree_style and array_set.
+  public var operationCounts: Dictionary<String,Int32> = [:]
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _createdAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+}
+
+/// HistoryRange describes which part of a document's change history is
+/// available. server_seq is only meaningful within an epoch.
+public struct Yorkie_V1_HistoryRange: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var epoch: Int64 = 0
+
+  public var lastSeq: Int64 = 0
+
+  /// compacted_at is unset when the document has never been compacted.
+  public var compactedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_compactedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_compactedAt = newValue}
+  }
+  /// Returns true if `compactedAt` has been explicitly set.
+  public var hasCompactedAt: Bool {self._compactedAt != nil}
+  /// Clears the value of `compactedAt`. Subsequent reads from it will return its default value.
+  public mutating func clearCompactedAt() {self._compactedAt = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _compactedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
 }
 
 public struct Yorkie_V1_ChangeID: Sendable {
@@ -720,7 +804,11 @@ public struct Yorkie_V1_Operation: Sendable {
     /// Clears the value of `to`. Subsequent reads from it will return its default value.
     public mutating func clearTo() {_uniqueStorage()._to = nil}
 
-    /// deprecated
+    /// created_at_map_by_actor is superseded by the change's version vector and
+    /// is written by no SDK. See ChangePack.min_synced_ticket for why it is
+    /// deprecated rather than reserved.
+    ///
+    /// NOTE: This field was marked as deprecated in the .proto file.
     public var createdAtMapByActor: Dictionary<String,Yorkie_V1_TimeTicket> {
       get {_storage._createdAtMapByActor}
       set {_uniqueStorage()._createdAtMapByActor = newValue}
@@ -819,7 +907,9 @@ public struct Yorkie_V1_Operation: Sendable {
     /// Clears the value of `executedAt`. Subsequent reads from it will return its default value.
     public mutating func clearExecutedAt() {_uniqueStorage()._executedAt = nil}
 
-    /// deprecated
+    /// Deprecated for the same reason as Edit.created_at_map_by_actor.
+    ///
+    /// NOTE: This field was marked as deprecated in the .proto file.
     public var createdAtMapByActor: Dictionary<String,Yorkie_V1_TimeTicket> {
       get {_storage._createdAtMapByActor}
       set {_uniqueStorage()._createdAtMapByActor = newValue}
@@ -913,7 +1003,9 @@ public struct Yorkie_V1_Operation: Sendable {
     /// Clears the value of `to`. Subsequent reads from it will return its default value.
     public mutating func clearTo() {_uniqueStorage()._to = nil}
 
-    /// deprecated
+    /// Deprecated for the same reason as Edit.created_at_map_by_actor.
+    ///
+    /// NOTE: This field was marked as deprecated in the .proto file.
     public var createdAtMapByActor: Dictionary<String,Yorkie_V1_TimeTicket> {
       get {_storage._createdAtMapByActor}
       set {_uniqueStorage()._createdAtMapByActor = newValue}
@@ -1021,7 +1113,9 @@ public struct Yorkie_V1_Operation: Sendable {
       set {_uniqueStorage()._attributesToRemove = newValue}
     }
 
-    /// deprecated
+    /// Deprecated for the same reason as Edit.created_at_map_by_actor.
+    ///
+    /// NOTE: This field was marked as deprecated in the .proto file.
     public var createdAtMapByActor: Dictionary<String,Yorkie_V1_TimeTicket> {
       get {_storage._createdAtMapByActor}
       set {_uniqueStorage()._createdAtMapByActor = newValue}
@@ -1090,6 +1184,11 @@ public struct Yorkie_V1_Operation: Sendable {
   public init() {}
 }
 
+/// JSONElementSimple is the value an operation carries: the element's identity
+/// plus its encoded contents. Its moved_at and removed_at carry no lifecycle
+/// state -- nothing ever wrote them, because an element reaching a replica
+/// inside an operation has neither moved nor been removed yet. The snapshot
+/// form, JSONElement, is where both are actually populated.
 public struct Yorkie_V1_JSONElementSimple: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -1104,6 +1203,10 @@ public struct Yorkie_V1_JSONElementSimple: Sendable {
   /// Clears the value of `createdAt`. Subsequent reads from it will return its default value.
   public mutating func clearCreatedAt() {self._createdAt = nil}
 
+  /// Never written. See the message comment; deprecated rather than reserved
+  /// for the reason given on ChangePack.min_synced_ticket.
+  ///
+  /// NOTE: This field was marked as deprecated in the .proto file.
   public var movedAt: Yorkie_V1_TimeTicket {
     get {_movedAt ?? Yorkie_V1_TimeTicket()}
     set {_movedAt = newValue}
@@ -1113,6 +1216,7 @@ public struct Yorkie_V1_JSONElementSimple: Sendable {
   /// Clears the value of `movedAt`. Subsequent reads from it will return its default value.
   public mutating func clearMovedAt() {self._movedAt = nil}
 
+  /// NOTE: This field was marked as deprecated in the .proto file.
   public var removedAt: Yorkie_V1_TimeTicket {
     get {_removedAt ?? Yorkie_V1_TimeTicket()}
     set {_removedAt = newValue}
@@ -1554,11 +1658,21 @@ public struct Yorkie_V1_RHTNode: Sendable {
   fileprivate var _element: Yorkie_V1_JSONElement? = nil
 }
 
+/// RGANode is one position slot of an array, serialized as a flat repeated
+/// field by its container rather than as a linked list. The recursive `next`
+/// is a leftover of the linked-list form: nothing writes it, and because it
+/// stays declared, a server unmarshalling element bytes is still obliged to be
+/// ready to parse a chain as deep as the array is long.
 public struct Yorkie_V1_RGANode: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// Never written; the container's flat `nodes` carries the order instead.
+  /// Deprecated rather than reserved for the reason given on
+  /// ChangePack.min_synced_ticket.
+  ///
+  /// NOTE: This field was marked as deprecated in the .proto file.
   public var next: Yorkie_V1_RGANode {
     get {_storage._next ?? Yorkie_V1_RGANode()}
     set {_uniqueStorage()._next = newValue}
@@ -2061,6 +2175,21 @@ public struct Yorkie_V1_Project: @unchecked Sendable {
     set {_uniqueStorage()._channelSessionTtl = newValue}
   }
 
+  /// channel_batch_window is the project's batch window for channel events
+  /// (a Go duration within [0s, 1s]); empty means the server default.
+  public var channelBatchWindow: String {
+    get {_storage._channelBatchWindow}
+    set {_uniqueStorage()._channelBatchWindow = newValue}
+  }
+
+  /// webhook_signing_key is the HMAC-SHA256 key of the X-Signature-256 header
+  /// on event and auth webhook requests. Empty on a project created before it
+  /// existed, whose webhooks are then signed with secret_key.
+  public var webhookSigningKey: String {
+    get {_storage._webhookSigningKey}
+    set {_uniqueStorage()._webhookSigningKey = newValue}
+  }
+
   public var allowedOrigins: [String] {
     get {_storage._allowedOrigins}
     set {_uniqueStorage()._allowedOrigins = newValue}
@@ -2307,6 +2436,15 @@ public struct Yorkie_V1_UpdatableProjectFields: @unchecked Sendable {
   public var hasChannelSessionTtl: Bool {_storage._channelSessionTtl != nil}
   /// Clears the value of `channelSessionTtl`. Subsequent reads from it will return its default value.
   public mutating func clearChannelSessionTtl() {_uniqueStorage()._channelSessionTtl = nil}
+
+  public var channelBatchWindow: SwiftProtobuf.Google_Protobuf_StringValue {
+    get {_storage._channelBatchWindow ?? SwiftProtobuf.Google_Protobuf_StringValue()}
+    set {_uniqueStorage()._channelBatchWindow = newValue}
+  }
+  /// Returns true if `channelBatchWindow` has been explicitly set.
+  public var hasChannelBatchWindow: Bool {_storage._channelBatchWindow != nil}
+  /// Clears the value of `channelBatchWindow`. Subsequent reads from it will return its default value.
+  public mutating func clearChannelBatchWindow() {_uniqueStorage()._channelBatchWindow = nil}
 
   public var allowedOrigins: Yorkie_V1_UpdatableProjectFields.AllowedOrigins {
     get {_storage._allowedOrigins ?? Yorkie_V1_UpdatableProjectFields.AllowedOrigins()}
@@ -2930,6 +3068,15 @@ public struct Yorkie_V1_RevisionSummary: Sendable {
   /// Clears the value of `createdAt`. Subsequent reads from it will return its default value.
   public mutating func clearCreatedAt() {self._createdAt = nil}
 
+  /// server_seq and epoch locate the document state this revision was taken
+  /// at. Pass them to ListChanges as previous_seq and expected_epoch, with
+  /// is_forward set, to list the changes made since. Both are 0 for revisions
+  /// created before v0.7.32; a server_seq of 0 means the revision has no
+  /// anchor.
+  public var serverSeq: Int64 = 0
+
+  public var epoch: Int64 = 0
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -3110,6 +3257,129 @@ extension Yorkie_V1_Change: SwiftProtobuf.Message, SwiftProtobuf._MessageImpleme
     if lhs.message != rhs.message {return false}
     if lhs.operations != rhs.operations {return false}
     if lhs._presenceChange != rhs._presenceChange {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension Yorkie_V1_ChangeDigest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ChangeDigest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}server_seq\0\u{3}client_seq\0\u{1}lamport\0\u{3}actor_id\0\u{3}client_key\0\u{1}system\0\u{3}compacted_base\0\u{1}message\0\u{3}created_at\0\u{3}operation_counts\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularInt64Field(value: &self.serverSeq) }()
+      case 2: try { try decoder.decodeSingularUInt32Field(value: &self.clientSeq) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self.lamport) }()
+      case 4: try { try decoder.decodeSingularBytesField(value: &self.actorID) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.clientKey) }()
+      case 6: try { try decoder.decodeSingularBoolField(value: &self.system) }()
+      case 7: try { try decoder.decodeSingularBoolField(value: &self.compactedBase) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self.message) }()
+      case 9: try { try decoder.decodeSingularMessageField(value: &self._createdAt) }()
+      case 10: try { try decoder.decodeMapField(fieldType: SwiftProtobuf._ProtobufMap<SwiftProtobuf.ProtobufString,SwiftProtobuf.ProtobufInt32>.self, value: &self.operationCounts) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if self.serverSeq != 0 {
+      try visitor.visitSingularInt64Field(value: self.serverSeq, fieldNumber: 1)
+    }
+    if self.clientSeq != 0 {
+      try visitor.visitSingularUInt32Field(value: self.clientSeq, fieldNumber: 2)
+    }
+    if self.lamport != 0 {
+      try visitor.visitSingularInt64Field(value: self.lamport, fieldNumber: 3)
+    }
+    if !self.actorID.isEmpty {
+      try visitor.visitSingularBytesField(value: self.actorID, fieldNumber: 4)
+    }
+    if !self.clientKey.isEmpty {
+      try visitor.visitSingularStringField(value: self.clientKey, fieldNumber: 5)
+    }
+    if self.system != false {
+      try visitor.visitSingularBoolField(value: self.system, fieldNumber: 6)
+    }
+    if self.compactedBase != false {
+      try visitor.visitSingularBoolField(value: self.compactedBase, fieldNumber: 7)
+    }
+    if !self.message.isEmpty {
+      try visitor.visitSingularStringField(value: self.message, fieldNumber: 8)
+    }
+    try { if let v = self._createdAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 9)
+    } }()
+    if !self.operationCounts.isEmpty {
+      try visitor.visitMapField(fieldType: SwiftProtobuf._ProtobufMap<SwiftProtobuf.ProtobufString,SwiftProtobuf.ProtobufInt32>.self, value: self.operationCounts, fieldNumber: 10)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Yorkie_V1_ChangeDigest, rhs: Yorkie_V1_ChangeDigest) -> Bool {
+    if lhs.serverSeq != rhs.serverSeq {return false}
+    if lhs.clientSeq != rhs.clientSeq {return false}
+    if lhs.lamport != rhs.lamport {return false}
+    if lhs.actorID != rhs.actorID {return false}
+    if lhs.clientKey != rhs.clientKey {return false}
+    if lhs.system != rhs.system {return false}
+    if lhs.compactedBase != rhs.compactedBase {return false}
+    if lhs.message != rhs.message {return false}
+    if lhs._createdAt != rhs._createdAt {return false}
+    if lhs.operationCounts != rhs.operationCounts {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension Yorkie_V1_HistoryRange: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".HistoryRange"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}epoch\0\u{3}last_seq\0\u{3}compacted_at\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularInt64Field(value: &self.epoch) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self.lastSeq) }()
+      case 3: try { try decoder.decodeSingularMessageField(value: &self._compactedAt) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if self.epoch != 0 {
+      try visitor.visitSingularInt64Field(value: self.epoch, fieldNumber: 1)
+    }
+    if self.lastSeq != 0 {
+      try visitor.visitSingularInt64Field(value: self.lastSeq, fieldNumber: 2)
+    }
+    try { if let v = self._compactedAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 3)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Yorkie_V1_HistoryRange, rhs: Yorkie_V1_HistoryRange) -> Bool {
+    if lhs.epoch != rhs.epoch {return false}
+    if lhs.lastSeq != rhs.lastSeq {return false}
+    if lhs._compactedAt != rhs._compactedAt {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -5535,7 +5805,7 @@ extension Yorkie_V1_Member: SwiftProtobuf.Message, SwiftProtobuf._MessageImpleme
 
 extension Yorkie_V1_Project: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Project"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{3}public_key\0\u{3}secret_key\0\u{3}auth_webhook_url\0\u{3}auth_webhook_methods\0\u{3}event_webhook_url\0\u{3}event_webhook_events\0\u{3}client_deactivate_threshold\0\u{3}max_subscribers_per_document\0\u{3}max_attachments_per_document\0\u{3}created_at\0\u{3}updated_at\0\u{3}allowed_origins\0\u{3}max_size_per_document\0\u{3}remove_on_detach\0\u{3}auth_webhook_max_retries\0\u{3}auth_webhook_min_wait_interval\0\u{3}auth_webhook_max_wait_interval\0\u{3}auth_webhook_request_timeout\0\u{3}event_webhook_max_retries\0\u{3}event_webhook_min_wait_interval\0\u{3}event_webhook_max_wait_interval\0\u{3}event_webhook_request_timeout\0\u{3}snapshot_threshold\0\u{3}snapshot_interval\0\u{3}auto_revision_enabled\0\u{3}channel_session_ttl\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{3}public_key\0\u{3}secret_key\0\u{3}auth_webhook_url\0\u{3}auth_webhook_methods\0\u{3}event_webhook_url\0\u{3}event_webhook_events\0\u{3}client_deactivate_threshold\0\u{3}max_subscribers_per_document\0\u{3}max_attachments_per_document\0\u{3}created_at\0\u{3}updated_at\0\u{3}allowed_origins\0\u{3}max_size_per_document\0\u{3}remove_on_detach\0\u{3}auth_webhook_max_retries\0\u{3}auth_webhook_min_wait_interval\0\u{3}auth_webhook_max_wait_interval\0\u{3}auth_webhook_request_timeout\0\u{3}event_webhook_max_retries\0\u{3}event_webhook_min_wait_interval\0\u{3}event_webhook_max_wait_interval\0\u{3}event_webhook_request_timeout\0\u{3}snapshot_threshold\0\u{3}snapshot_interval\0\u{3}auto_revision_enabled\0\u{3}channel_session_ttl\0\u{3}channel_batch_window\0\u{3}webhook_signing_key\0")
 
   fileprivate class _StorageClass {
     var _id: String = String()
@@ -5563,6 +5833,8 @@ extension Yorkie_V1_Project: SwiftProtobuf.Message, SwiftProtobuf._MessageImplem
     var _removeOnDetach: Bool = false
     var _autoRevisionEnabled: Bool = false
     var _channelSessionTtl: String = String()
+    var _channelBatchWindow: String = String()
+    var _webhookSigningKey: String = String()
     var _allowedOrigins: [String] = []
     var _createdAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
     var _updatedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
@@ -5601,6 +5873,8 @@ extension Yorkie_V1_Project: SwiftProtobuf.Message, SwiftProtobuf._MessageImplem
       _removeOnDetach = source._removeOnDetach
       _autoRevisionEnabled = source._autoRevisionEnabled
       _channelSessionTtl = source._channelSessionTtl
+      _channelBatchWindow = source._channelBatchWindow
+      _webhookSigningKey = source._webhookSigningKey
       _allowedOrigins = source._allowedOrigins
       _createdAt = source._createdAt
       _updatedAt = source._updatedAt
@@ -5650,6 +5924,8 @@ extension Yorkie_V1_Project: SwiftProtobuf.Message, SwiftProtobuf._MessageImplem
         case 26: try { try decoder.decodeSingularInt64Field(value: &_storage._snapshotInterval) }()
         case 27: try { try decoder.decodeSingularBoolField(value: &_storage._autoRevisionEnabled) }()
         case 28: try { try decoder.decodeSingularStringField(value: &_storage._channelSessionTtl) }()
+        case 29: try { try decoder.decodeSingularStringField(value: &_storage._channelBatchWindow) }()
+        case 30: try { try decoder.decodeSingularStringField(value: &_storage._webhookSigningKey) }()
         default: break
         }
       }
@@ -5746,6 +6022,12 @@ extension Yorkie_V1_Project: SwiftProtobuf.Message, SwiftProtobuf._MessageImplem
       if !_storage._channelSessionTtl.isEmpty {
         try visitor.visitSingularStringField(value: _storage._channelSessionTtl, fieldNumber: 28)
       }
+      if !_storage._channelBatchWindow.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._channelBatchWindow, fieldNumber: 29)
+      }
+      if !_storage._webhookSigningKey.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._webhookSigningKey, fieldNumber: 30)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -5780,6 +6062,8 @@ extension Yorkie_V1_Project: SwiftProtobuf.Message, SwiftProtobuf._MessageImplem
         if _storage._removeOnDetach != rhs_storage._removeOnDetach {return false}
         if _storage._autoRevisionEnabled != rhs_storage._autoRevisionEnabled {return false}
         if _storage._channelSessionTtl != rhs_storage._channelSessionTtl {return false}
+        if _storage._channelBatchWindow != rhs_storage._channelBatchWindow {return false}
+        if _storage._webhookSigningKey != rhs_storage._webhookSigningKey {return false}
         if _storage._allowedOrigins != rhs_storage._allowedOrigins {return false}
         if _storage._createdAt != rhs_storage._createdAt {return false}
         if _storage._updatedAt != rhs_storage._updatedAt {return false}
@@ -5829,7 +6113,7 @@ extension Yorkie_V1_MetricPoint: SwiftProtobuf.Message, SwiftProtobuf._MessageIm
 
 extension Yorkie_V1_UpdatableProjectFields: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".UpdatableProjectFields"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}name\0\u{3}auth_webhook_url\0\u{3}auth_webhook_methods\0\u{3}event_webhook_url\0\u{3}event_webhook_events\0\u{3}client_deactivate_threshold\0\u{3}max_subscribers_per_document\0\u{3}max_attachments_per_document\0\u{3}allowed_origins\0\u{3}max_size_per_document\0\u{3}remove_on_detach\0\u{3}auth_webhook_max_retries\0\u{3}auth_webhook_min_wait_interval\0\u{3}auth_webhook_max_wait_interval\0\u{3}auth_webhook_request_timeout\0\u{3}event_webhook_max_retries\0\u{3}event_webhook_min_wait_interval\0\u{3}event_webhook_max_wait_interval\0\u{3}event_webhook_request_timeout\0\u{3}snapshot_threshold\0\u{3}snapshot_interval\0\u{3}auto_revision_enabled\0\u{3}channel_session_ttl\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}name\0\u{3}auth_webhook_url\0\u{3}auth_webhook_methods\0\u{3}event_webhook_url\0\u{3}event_webhook_events\0\u{3}client_deactivate_threshold\0\u{3}max_subscribers_per_document\0\u{3}max_attachments_per_document\0\u{3}allowed_origins\0\u{3}max_size_per_document\0\u{3}remove_on_detach\0\u{3}auth_webhook_max_retries\0\u{3}auth_webhook_min_wait_interval\0\u{3}auth_webhook_max_wait_interval\0\u{3}auth_webhook_request_timeout\0\u{3}event_webhook_max_retries\0\u{3}event_webhook_min_wait_interval\0\u{3}event_webhook_max_wait_interval\0\u{3}event_webhook_request_timeout\0\u{3}snapshot_threshold\0\u{3}snapshot_interval\0\u{3}auto_revision_enabled\0\u{3}channel_session_ttl\0\u{3}channel_batch_window\0")
 
   fileprivate class _StorageClass {
     var _name: SwiftProtobuf.Google_Protobuf_StringValue? = nil
@@ -5854,6 +6138,7 @@ extension Yorkie_V1_UpdatableProjectFields: SwiftProtobuf.Message, SwiftProtobuf
     var _removeOnDetach: SwiftProtobuf.Google_Protobuf_BoolValue? = nil
     var _autoRevisionEnabled: SwiftProtobuf.Google_Protobuf_BoolValue? = nil
     var _channelSessionTtl: SwiftProtobuf.Google_Protobuf_StringValue? = nil
+    var _channelBatchWindow: SwiftProtobuf.Google_Protobuf_StringValue? = nil
     var _allowedOrigins: Yorkie_V1_UpdatableProjectFields.AllowedOrigins? = nil
 
       // This property is used as the initial default value for new instances of the type.
@@ -5887,6 +6172,7 @@ extension Yorkie_V1_UpdatableProjectFields: SwiftProtobuf.Message, SwiftProtobuf
       _removeOnDetach = source._removeOnDetach
       _autoRevisionEnabled = source._autoRevisionEnabled
       _channelSessionTtl = source._channelSessionTtl
+      _channelBatchWindow = source._channelBatchWindow
       _allowedOrigins = source._allowedOrigins
     }
   }
@@ -5929,6 +6215,7 @@ extension Yorkie_V1_UpdatableProjectFields: SwiftProtobuf.Message, SwiftProtobuf
         case 21: try { try decoder.decodeSingularMessageField(value: &_storage._snapshotInterval) }()
         case 22: try { try decoder.decodeSingularMessageField(value: &_storage._autoRevisionEnabled) }()
         case 23: try { try decoder.decodeSingularMessageField(value: &_storage._channelSessionTtl) }()
+        case 24: try { try decoder.decodeSingularMessageField(value: &_storage._channelBatchWindow) }()
         default: break
         }
       }
@@ -6010,6 +6297,9 @@ extension Yorkie_V1_UpdatableProjectFields: SwiftProtobuf.Message, SwiftProtobuf
       try { if let v = _storage._channelSessionTtl {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 23)
       } }()
+      try { if let v = _storage._channelBatchWindow {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 24)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -6041,6 +6331,7 @@ extension Yorkie_V1_UpdatableProjectFields: SwiftProtobuf.Message, SwiftProtobuf
         if _storage._removeOnDetach != rhs_storage._removeOnDetach {return false}
         if _storage._autoRevisionEnabled != rhs_storage._autoRevisionEnabled {return false}
         if _storage._channelSessionTtl != rhs_storage._channelSessionTtl {return false}
+        if _storage._channelBatchWindow != rhs_storage._channelBatchWindow {return false}
         if _storage._allowedOrigins != rhs_storage._allowedOrigins {return false}
         return true
       }
@@ -6990,7 +7281,7 @@ extension Yorkie_V1_Rule: SwiftProtobuf.Message, SwiftProtobuf._MessageImplement
 
 extension Yorkie_V1_RevisionSummary: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".RevisionSummary"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}label\0\u{1}description\0\u{1}snapshot\0\u{3}created_at\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}label\0\u{1}description\0\u{1}snapshot\0\u{3}created_at\0\u{3}server_seq\0\u{1}epoch\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -7003,6 +7294,8 @@ extension Yorkie_V1_RevisionSummary: SwiftProtobuf.Message, SwiftProtobuf._Messa
       case 3: try { try decoder.decodeSingularStringField(value: &self.description_p) }()
       case 4: try { try decoder.decodeSingularStringField(value: &self.snapshot) }()
       case 5: try { try decoder.decodeSingularMessageField(value: &self._createdAt) }()
+      case 6: try { try decoder.decodeSingularInt64Field(value: &self.serverSeq) }()
+      case 7: try { try decoder.decodeSingularInt64Field(value: &self.epoch) }()
       default: break
       }
     }
@@ -7028,6 +7321,12 @@ extension Yorkie_V1_RevisionSummary: SwiftProtobuf.Message, SwiftProtobuf._Messa
     try { if let v = self._createdAt {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
     } }()
+    if self.serverSeq != 0 {
+      try visitor.visitSingularInt64Field(value: self.serverSeq, fieldNumber: 6)
+    }
+    if self.epoch != 0 {
+      try visitor.visitSingularInt64Field(value: self.epoch, fieldNumber: 7)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -7037,6 +7336,8 @@ extension Yorkie_V1_RevisionSummary: SwiftProtobuf.Message, SwiftProtobuf._Messa
     if lhs.description_p != rhs.description_p {return false}
     if lhs.snapshot != rhs.snapshot {return false}
     if lhs._createdAt != rhs._createdAt {return false}
+    if lhs.serverSeq != rhs.serverSeq {return false}
+    if lhs.epoch != rhs.epoch {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
