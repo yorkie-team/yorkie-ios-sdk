@@ -261,8 +261,7 @@ final class WebhookIntegrationTests: XCTestCase {
             let tokenExpirationMs: Double
             func getToken(reason: String?) async throws -> String {
                 await self.counter.add(reason)
-                let callCount = await counter.calls.count
-                if reason == WebhookIntegrationTests.expiredTokenErrorMessage || callCount == 3 {
+                if reason == WebhookIntegrationTests.expiredTokenErrorMessage {
                     return "token-\(Date().timeInterval(after: self.tokenExpirationMs))"
                 }
                 return "token-\(Date().timeInterval(before: self.tokenExpirationMs))" // expired
@@ -271,19 +270,13 @@ final class WebhookIntegrationTests: XCTestCase {
 
         let client = Client(Self.rpcAddress, ClientOptions(apiKey: Self.apiKey, authTokenInjector: InjectorImpl(counter: counter, tokenExpirationMs: tokenExpirationMs)))
 
-        await assertThrows {
-            try await client.activate()
-        } isExpectedError: { (error: ConnectError) in
-            error.code == .unauthenticated
-        }
+        // activate retries on its own once the token is refreshed.
+        try await client.activate()
+        XCTAssertTrue(client.isActive)
         var callsCount = await counter.calls.count
         XCTAssertEqual(callsCount, 2)
         await counter.assertNthCall(1, equals: "")
         await counter.assertNthCall(2, equals: Self.expiredTokenErrorMessage)
-
-        // retry activate
-        try await client.activate()
-        await counter.assertNthCall(3, equals: "")
 
         let docKey = "\(Date().timeIntervalSince1970)-\(self.description)".toDocKey
         let doc = Document(key: docKey)
@@ -292,8 +285,8 @@ final class WebhookIntegrationTests: XCTestCase {
         try await Task.sleep(milliseconds: UInt64(tokenExpirationMs))
         try await client.attach(doc, [:], .manual)
         callsCount = await counter.calls.count
-        XCTAssertEqual(callsCount, 4)
-        await counter.assertNthCall(4, equals: Self.expiredTokenErrorMessage)
+        XCTAssertEqual(callsCount, 3)
+        await counter.assertNthCall(3, equals: Self.expiredTokenErrorMessage)
 
         try doc.update { root, _ in
             root.k1 = "v1"
@@ -306,8 +299,8 @@ final class WebhookIntegrationTests: XCTestCase {
             error.code == .unauthenticated
         }
         callsCount = await counter.calls.count
-        XCTAssertEqual(callsCount, 5)
-        await counter.assertNthCall(5, equals: Self.expiredTokenErrorMessage)
+        XCTAssertEqual(callsCount, 4)
+        await counter.assertNthCall(4, equals: Self.expiredTokenErrorMessage)
 
         try await client.sync(doc)
 
@@ -318,8 +311,8 @@ final class WebhookIntegrationTests: XCTestCase {
             error.code == .unauthenticated
         }
         callsCount = await counter.calls.count
-        XCTAssertEqual(callsCount, 6)
-        await counter.assertNthCall(6, equals: Self.expiredTokenErrorMessage)
+        XCTAssertEqual(callsCount, 5)
+        await counter.assertNthCall(5, equals: Self.expiredTokenErrorMessage)
 
         try await client.detach(doc)
 
@@ -330,8 +323,8 @@ final class WebhookIntegrationTests: XCTestCase {
             error.code == .unauthenticated
         }
         callsCount = await counter.calls.count
-        XCTAssertEqual(callsCount, 7)
-        await counter.assertNthCall(7, equals: Self.expiredTokenErrorMessage)
+        XCTAssertEqual(callsCount, 6)
+        await counter.assertNthCall(6, equals: Self.expiredTokenErrorMessage)
 
         try await client.deactivate()
     }
