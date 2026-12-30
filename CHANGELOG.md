@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 This file was reconstructed from the project's [GitHub Releases](https://github.com/yorkie-team/yorkie-ios-sdk/releases).
 
+## [v0.7.33] - 2026-12-30
+
+> **Behavioural change — `activate()` recovers from a refused token by itself.** When the server refuses the token, `activate()` now asks `authTokenInjector` for a new one and sends the request once more, as `attach` has done since 0.7.30. It throws only if the second token is refused too, or if the injector fails. An app that called `activate()` again after a 401 can drop that.
+
+> **Not ported.** The React provider recovery of yorkie-js-sdk#1595, the `<yorkie-presence>` icons (yorkie-js-sdk#1591) and the examples (yorkie-js-sdk#1590) are JS-only and touch no SDK source. The devtools changes (yorkie-js-sdk#1592, yorkie-js-sdk#1597) are not ported either: they rework the browser panel and how the JS SDK records for it, and the iOS recorder keeps its current behaviour, dropping the oldest events once a recording is full.
+
+### Added
+
+- Attach app-defined events to a change in `Document.update`. `update(_:_:)` takes `UpdateOptions(message:events:)`, and a server with the `change-events` capability (yorkie v0.7.33) delivers each event through the project's `DocumentChangeEvent` event webhook once it stores the change. Check `Document.supportsChangeEvents` first: without the capability the update is refused. Delivery is best effort, and an undo or a redo does not send the events again in https://github.com/yorkie-team/yorkie-ios-sdk/pull/288
+- Export `isRetryableError(_:)`, which tells whether a failed one-shot call such as `activate()` or `attach(_:_:_:)` may succeed if the app calls it again later (yorkie-js-sdk#1595) in https://github.com/yorkie-team/yorkie-ios-sdk/pull/288
+
+### Fixed
+
+- Refresh the auth token and resend `ActivateClient` once when the server refuses it (yorkie-js-sdk#1595) in https://github.com/yorkie-team/yorkie-ios-sdk/pull/288
+
 ## [v0.7.32] - 2026-12-30
 
 > **Not ported.** The `@yorkie-js/widgets` `<yorkie-counter>` (yorkie-js-sdk#1584) and `<yorkie-presence>` (yorkie-js-sdk#1587) elements are browser Custom Elements in a JS-only package and touch no SDK source.
