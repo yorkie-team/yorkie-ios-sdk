@@ -139,6 +139,8 @@ extension Document {
     /// derived from the queue, not assumed.
     func resetPresenceStateForRestore() {
         self.presenceBase.patchable = false
+        // Not presence state, but unknown again for the same reason: no pack has landed in this session.
+        self.changeEventsSupported = false
         self.presenceBase.baseSent = false
         self.presenceBase.patchSent = self.hasPendingPresencePatch()
     }

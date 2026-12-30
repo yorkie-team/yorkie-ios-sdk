@@ -1638,6 +1638,12 @@ extension Converter {
             pbChange.presenceChange = toPresenceChange(presenceChange: presenceChange)
         }
         
+        pbChange.events = change.events.map { event in
+            PbChangeEvent.with {
+                $0.type = event.type
+                $0.payload = event.payload
+            }
+        }
         return pbChange
     }
 
@@ -1652,6 +1658,9 @@ extension Converter {
 
     /**
      * `fromChanges` converts the given Protobuf format to model format.
+     *
+     * `events` are left out on purpose: they belong to the actor that pushed them, and a server never
+     * returns them. ``fromPersistedChanges(_:)`` restores the ones this client still has to push.
      */
     static func fromChanges(_ pbChanges: [PbChange]) throws -> [Change] {
         try pbChanges.compactMap {
@@ -1758,14 +1767,15 @@ extension Converter {
 
     /**
      * `fromPersistedChanges` converts changes written by ``toPersistedChange(_:)`` back to model
-     * format, restoring ``Change/isUndoRedo`` and ``Change/wasMintedAsPresencePatch``. A change
-     * written without the marks decodes exactly as ``fromChanges(_:)`` decodes it.
+     * format, restoring ``Change/isUndoRedo``, ``Change/wasMintedAsPresencePatch`` and
+     * ``Change/events``. A change written without them decodes exactly as ``fromChanges(_:)`` decodes it.
      */
     static func fromPersistedChanges(_ pbChanges: [PbChange]) throws -> [Change] {
         let changes = try fromChanges(pbChanges)
         return zip(changes, pbChanges).map { change, pbChange in
             let marks = persistedMarks(pbChange.unknownFields.data)
             var marked = change
+            marked.setEvents(pbChange.events.map { AttachedChangeEvent(type: $0.type, payload: $0.payload) })
             if marks.contains(UInt64(persistedUndoRedoFieldNumber)) {
                 marked.markAsUndoRedo()
             }

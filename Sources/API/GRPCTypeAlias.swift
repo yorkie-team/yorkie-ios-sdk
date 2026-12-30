@@ -74,6 +74,7 @@ typealias PbChannelEventType = Yorkie_V1_ChannelEvent.TypeEnum
 
 
 typealias PbChange = Yorkie_V1_Change
+typealias PbChangeEvent = Yorkie_V1_ChangeEvent
 typealias PbChangeID = Yorkie_V1_ChangeID
 typealias PbChangePack = Yorkie_V1_ChangePack
 typealias PbCheckpoint = Yorkie_V1_Checkpoint

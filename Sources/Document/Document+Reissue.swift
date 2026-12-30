@@ -120,7 +120,8 @@ extension Document {
                 presenceChange: change.presenceChange,
                 message: change.message,
                 isUndoRedo: change.isUndoRedo,
-                wasMintedAsPresencePatch: change.wasMintedAsPresencePatch
+                wasMintedAsPresencePatch: change.wasMintedAsPresencePatch,
+                events: change.events
             ))
         }
 
