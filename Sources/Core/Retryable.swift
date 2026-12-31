@@ -60,9 +60,10 @@ private let unretryableCodes: [YorkieError.Code] = [
 ///   device that just woke up) is retryable whatever its type. An app whose injector can fail for good,
 ///   such as for a signed-out user, should check for that error of its own first.
 /// - A `ConnectError` is retryable when it is a transport failure (`canceled`, `unknown`,
-///   `resourceExhausted`, `unavailable`), when the token was refused (it is refreshed on the next call),
-///   or when the document has too many subscribers. A request refused on its content or on a project
-///   limit, and every other server error, is not.
+///   `resourceExhausted`, `unavailable`, or `deadlineExceeded` for a request that timed out, which JS
+///   does not list), when the token was refused (it is refreshed on the next call), or when the document
+///   has too many subscribers. A request refused on its content or on a project limit, and every other
+///   server error, is not.
 /// - An error the SDK itself raises on a misuse or an invalid state is not retryable.
 /// - Any other error comes from outside the SDK and is retryable.
 ///
@@ -90,7 +91,7 @@ public func isRetryableError(_ error: Error) -> Bool {
     }
 
     switch connectError.code {
-    case .canceled, .unknown, .resourceExhausted, .unavailable:
+    case .canceled, .unknown, .resourceExhausted, .unavailable, .deadlineExceeded:
         return true
     default:
         return code == .errUnauthenticated || code == .errTooManySubscribers

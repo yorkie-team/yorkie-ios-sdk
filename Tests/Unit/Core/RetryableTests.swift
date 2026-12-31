@@ -40,7 +40,8 @@ final class RetryableTests: XCTestCase {
     }
 
     func test_retries_the_transport_failures() {
-        for code in [Connect.Code.canceled, .unknown, .resourceExhausted, .unavailable] {
+        // `deadlineExceeded` is what connect-swift reports for `URLError.timedOut`.
+        for code in [Connect.Code.canceled, .unknown, .resourceExhausted, .unavailable, .deadlineExceeded] {
             XCTAssertTrue(isRetryableError(self.transportError(code)), "\(code)")
         }
     }
