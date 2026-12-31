@@ -20,6 +20,8 @@ This file was reconstructed from the project's [GitHub Releases](https://github.
 ### Fixed
 
 - Refresh the auth token and resend `ActivateClient` once when the server refuses it (yorkie-js-sdk#1595) in https://github.com/yorkie-team/yorkie-ios-sdk/pull/288
+- Keep the sync loop running after a request times out. It used to stop while the client stayed active, so later edits were no longer pushed on their own. A broadcast that times out is now retried too, up to its `maxRetries` in https://github.com/yorkie-team/yorkie-ios-sdk/pull/288
+- Keep the live session when two `activate()` calls overlap. The one that answered last used to replace the client id, and documents attached in between stopped syncing in https://github.com/yorkie-team/yorkie-ios-sdk/pull/288
 
 ## [v0.7.32] - 2026-12-30
 

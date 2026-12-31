@@ -520,6 +520,16 @@ final class ClientAuthRefreshTests: XCTestCase {
     }
 
     func test_the_sync_loop_retries_after_one_timer_of_the_retry_delay() async throws {
+        try await self.assertSyncLoopRetries(after: unavailable())
+    }
+
+    /// `deadlineExceeded` is what connect-swift reports for `URLError.timedOut`. yorkie-js-sdk does not
+    /// list it, so its loop stops there.
+    func test_the_sync_loop_retries_after_a_push_that_timed_out() async throws {
+        try await self.assertSyncLoopRetries(after: ConnectError(code: .deadlineExceeded, message: "timed out"))
+    }
+
+    private func assertSyncLoopRetries(after error: ConnectError) async throws {
         // given - a long reconnect delay, so a retry that waited for it too would never come
         // The loop's failures are not 401s, so only the deactivation at the end calls the injector.
         let injector = ScriptedInjector([nil])
@@ -534,7 +544,7 @@ final class ClientAuthRefreshTests: XCTestCase {
         try doc.update { root, _ in root.k = "v" }
         let pushes = Counter()
         // The predicate sees every push, and refuses each one.
-        client.setMockError(for: YorkieServiceClient.Metadata.Methods.pushPullChanges, error: unavailable()) { _ in
+        client.setMockError(for: YorkieServiceClient.Metadata.Methods.pushPullChanges, error: error) { _ in
             pushes.increment()
             return true
         }

@@ -516,6 +516,12 @@ public class Client {
                 throw self.handleErrorResponse(activateResponse.error, defaultMessage: "Unknown activate error")
             }
 
+            // Another `activate()` succeeded while this one was waiting. Its session is live, and
+            // documents may be attached under its client id, so this answer must not replace it.
+            guard self.isActive == false else {
+                return
+            }
+
             self.id = message.clientID
             // The server's stable actor, derived from the project and client key. An older
             // server leaves it empty, in which case the session id remains the actor.
@@ -2072,10 +2078,14 @@ extension Client {
         // `Unavailable`, retries should be attempted following their guidelines.
         // Additionally, `Unknown` and `Canceled` are added separately as it
         // typically occurs when the server is stopped.
+        // `DeadlineExceeded` is a request that timed out (connect-swift reports `URLError.timedOut` as
+        // it). yorkie-js-sdk does not list it; without it one timed-out push stops the sync loop while
+        // the client stays active.
         if connectError.code == .canceled ||
             connectError.code == .unknown ||
             connectError.code == .resourceExhausted ||
-            connectError.code == .unavailable
+            connectError.code == .unavailable ||
+            connectError.code == .deadlineExceeded
         {
             return true
         }
