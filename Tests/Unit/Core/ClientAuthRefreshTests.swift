@@ -105,6 +105,24 @@ private final class ScriptedInjector: AuthTokenInjector, @unchecked Sendable {
     }
 }
 
+/// An injector that answers at once from a script of results, for failures of a chosen type.
+private final class ResultInjector: AuthTokenInjector, @unchecked Sendable {
+    private let lock = NSLock()
+    private var script: [Result<String, Error>]
+    private var recordedReasons = [String?]()
+
+    init(_ script: [Result<String, Error>]) { self.script = script }
+
+    var reasons: [String?] { self.lock.withLock { self.recordedReasons } }
+
+    func getToken(reason: String?) async throws -> String {
+        try self.lock.withLock {
+            self.recordedReasons.append(reason)
+            return self.script.isEmpty ? .success("token") : self.script.removeFirst()
+        }.get()
+    }
+}
+
 /// Mirrors yorkie-js-sdk `auth_refresh_test.ts` (#1513) against the iOS structure: the refresh
 /// backoff state lives in `Client.authRefresh` on the injectable clock `authRefreshNow`. The backoff
 /// is jittered by ±20% (JS mocks `Math.random`), so waits are asserted as ranges. The iOS client has
@@ -502,6 +520,16 @@ final class ClientAuthRefreshTests: XCTestCase {
     }
 
     func test_the_sync_loop_retries_after_one_timer_of_the_retry_delay() async throws {
+        try await self.assertSyncLoopRetries(after: unavailable())
+    }
+
+    /// `deadlineExceeded` is what connect-swift reports for `URLError.timedOut`. yorkie-js-sdk does not
+    /// list it, so its loop stops there.
+    func test_the_sync_loop_retries_after_a_push_that_timed_out() async throws {
+        try await self.assertSyncLoopRetries(after: ConnectError(code: .deadlineExceeded, message: "timed out"))
+    }
+
+    private func assertSyncLoopRetries(after error: ConnectError) async throws {
         // given - a long reconnect delay, so a retry that waited for it too would never come
         // The loop's failures are not 401s, so only the deactivation at the end calls the injector.
         let injector = ScriptedInjector([nil])
@@ -516,7 +544,7 @@ final class ClientAuthRefreshTests: XCTestCase {
         try doc.update { root, _ in root.k = "v" }
         let pushes = Counter()
         // The predicate sees every push, and refuses each one.
-        client.setMockError(for: YorkieServiceClient.Metadata.Methods.pushPullChanges, error: unavailable()) { _ in
+        client.setMockError(for: YorkieServiceClient.Metadata.Methods.pushPullChanges, error: error) { _ in
             pushes.increment()
             return true
         }
@@ -601,15 +629,14 @@ final class ClientAuthRefreshTests: XCTestCase {
                                    afterReanchor: [AttachResponse]) async throws -> AttachResponse
     {
         let mark = Client.TokenRetryMark()
-        let doc = Document(key: "doc")
         var queue = first
-        let initial = try await client.retryAfterTokenRefresh(ownsSession: { true }, attaching: doc, mark: mark, send: {
+        let initial = try await client.retryAfterTokenRefresh(assertSession: {}, mark: mark, send: {
             queue.removeFirst()
         })
         XCTAssertEqual(try YorkieError.Code(rawValue: errorCodeOf(error: XCTUnwrap(initial.error))), .errEpochMismatch)
         queue = afterReanchor
         // An unscripted extra send answers 401, so a surplus resend fails the assertions, not the run.
-        return try await client.retryAfterTokenRefresh(ownsSession: { true }, attaching: doc, mark: mark, send: {
+        return try await client.retryAfterTokenRefresh(assertSession: {}, mark: mark, send: {
             queue.isEmpty ? .init(result: .failure(unauthenticated())) : queue.removeFirst()
         })
     }
@@ -712,6 +739,92 @@ final class ClientAuthRefreshTests: XCTestCase {
         }
         XCTAssertEqual(injector.callCount, 1)
         XCTAssertFalse(client.isActive)
+    }
+
+    // MARK: Token refresh on activate (yorkie-js-sdk#1595)
+
+    private let activateMethod = YorkieServiceClient.Metadata.Methods.activateClient
+
+    /// Mirrors JS: "resends ActivateClient once with the refreshed token"
+    func test_activate_refreshes_the_token_and_resends_the_request_once() async throws {
+        // given - the first activation is refused with a 401
+        let injector = ScriptedInjector(["old-token", "new-token"])
+        let client = self.makeClient(injector)
+        client.setMockError(for: self.activateMethod, error: unauthenticated())
+        var resent = 0
+        client.observeRequests(for: self.activateMethod) { _ in resent += 1 }
+
+        // when - the resend goes to a server that is not there, so the activation ends with some error
+        do {
+            try await client.activate()
+            XCTFail("the activation cannot succeed without a server")
+        } catch {
+            // then - the error is the resend's, not the 401
+            XCTAssertNotEqual((error as? ConnectError)?.code, .unauthenticated, "\(error)")
+        }
+        XCTAssertEqual(injector.reasons, [nil, expiredToken])
+        XCTAssertEqual(resent, 1)
+        XCTAssertFalse(client.isActive)
+    }
+
+    /// Mirrors JS: "throws the second 401 without asking the injector again"
+    func test_activate_throws_the_second_401_without_calling_the_injector_again() async throws {
+        let injector = ScriptedInjector(["refused-token", "refused-token", "never-asked"])
+        let client = self.makeClient(injector)
+        client.setMockError(for: self.activateMethod, error: unauthenticated(), count: 2)
+        var sent = 0
+        client.observeRequests(for: self.activateMethod) { _ in sent += 1 }
+
+        do {
+            try await client.activate()
+            XCTFail("expected the 401")
+        } catch {
+            XCTAssertEqual((error as? ConnectError)?.code, .unauthenticated, "\(error)")
+        }
+        XCTAssertEqual(injector.reasons, [nil, expiredToken])
+        // Both sends took a scripted 401, and none went past them.
+        XCTAssertEqual(sent, 0)
+        XCTAssertFalse(client.isActive)
+    }
+
+    /// Mirrors JS: "throws the injector's rejection on the refresh as is"
+    func test_activate_throws_the_injectors_error_of_the_refresh_as_is() async throws {
+        // given - a token API that is itself a Connect service and answers with a 401 of its own. Taken
+        // for the server's, it would ask the injector once more.
+        let injectorError = ConnectError(code: .unauthenticated, message: "signed out", details: unauthenticated().details)
+        let injector = ResultInjector([.success("token-1"), .failure(injectorError), .success("never-asked")])
+        let client = self.makeClient(injector)
+        client.setMockError(for: self.activateMethod, error: unauthenticated(), count: Int.max)
+
+        do {
+            try await client.activate()
+            XCTFail("expected the injector's error")
+        } catch {
+            XCTAssertEqual((error as? ConnectError)?.message, "signed out", "\(error)")
+        }
+        XCTAssertEqual(injector.reasons, [nil, expiredToken])
+        XCTAssertFalse(client.isActive)
+    }
+
+    /// Mirrors JS: "marks the injector's rejection as retryable at both call sites"
+    func test_activate_marks_the_injectors_error_as_retryable_at_both_call_sites() async throws {
+        // A code the SDK would otherwise read as a final server refusal.
+        let failure = ConnectError(code: .internalError, message: "token api failed", exception: nil, details: [], metadata: [:])
+        XCTAssertFalse(isRetryableError(failure))
+
+        for script in [[Result<String, Error>.failure(failure)], [.success("token-1"), .failure(failure)]] {
+            let injector = ResultInjector(script)
+            let client = self.makeClient(injector)
+            client.setMockError(for: self.activateMethod, error: unauthenticated(), count: Int.max)
+            do {
+                try await client.activate()
+                XCTFail("expected the injector's error")
+            } catch {
+                XCTAssertEqual((error as? ConnectError)?.message, "token api failed", "\(error)")
+                XCTAssertTrue(isRetryableError(error))
+            }
+            XCTAssertEqual(injector.reasons.count, script.count)
+        }
     }
 
     /// A client forced into the active state whose `AttachDocument` answers 401 `count` times.

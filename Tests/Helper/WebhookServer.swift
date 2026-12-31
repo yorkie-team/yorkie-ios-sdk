@@ -38,6 +38,27 @@ final class WebhookCallLog: @unchecked Sendable {
     }
 }
 
+/// Records the body of every event webhook request.
+final class EventWebhookLog: @unchecked Sendable {
+    static let shared = EventWebhookLog()
+
+    private let lock = NSLock()
+    private var recorded = [[String: Any]]()
+
+    /// Returns the `attributes` of the requests of the given type about the given document, in the
+    /// order they arrived.
+    func attributes(ofType type: String, documentKey: String) -> [[String: Any]] {
+        self.lock.withLock { self.recorded }
+            .filter { $0["type"] as? String == type }
+            .compactMap { $0["attributes"] as? [String: Any] }
+            .filter { $0["key"] as? String == documentKey }
+    }
+
+    func record(_ body: [String: Any]) {
+        self.lock.withLock { self.recorded.append(body) }
+    }
+}
+
 final class WebhookServer {
     private let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
     private var channel: Channel?
@@ -77,6 +98,10 @@ final class WebhookServer {
         return "http://\(Self.advertisedHost):\(self.port)/auth-webhook"
     }
 
+    var eventWebhookUrl: String {
+        return "http://\(Self.advertisedHost):\(self.port)/event-webhook"
+    }
+
     /// Host that the *yorkie server* will use to reach this webhook.
     /// Defaults to `127.0.0.1` (works for the native server on the same host,
     /// matching CI). When yorkie is running inside Docker, export
@@ -110,6 +135,11 @@ final class WebhookRequestHandler: ChannelInboundHandler {
             self.buffer?.writeBuffer(&byteBuffer)
 
         case .end:
+            if self.uri == "/event-webhook" {
+                self.receiveEvent(context: context)
+                return
+            }
+
             guard self.uri == "/auth-webhook",
                   let buffer = self.buffer,
                   let bytes = buffer.getBytes(at: buffer.readerIndex, length: buffer.readableBytes)
@@ -141,6 +171,16 @@ final class WebhookRequestHandler: ChannelInboundHandler {
                 self.sendResponse(context: context, status: .unauthorized, body: #"{"allowed": false, "reason": "invalid token"}"#)
             }
         }
+    }
+
+    private func receiveEvent(context: ChannelHandlerContext) {
+        let body = self.buffer.map { Data($0.readableBytesView) } ?? Data()
+        guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
+            self.sendResponse(context: context, status: .badRequest, body: "{}")
+            return
+        }
+        EventWebhookLog.shared.record(json)
+        self.sendResponse(context: context, status: .ok, body: "{}")
     }
 
     private func sendResponse(context: ChannelHandlerContext, status: HTTPResponseStatus, body: String) {

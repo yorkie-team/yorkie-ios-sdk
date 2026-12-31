@@ -29,13 +29,15 @@ class ChangeContext {
     private var operations: [Operation]
     var presenceChange: PresenceChange?
     private let message: String?
+    private let events: [AttachedChangeEvent]
     private var delimiter: UInt32
 
-    init(prevID: ChangeID, root: CRDTRoot, message: String? = nil) {
+    init(prevID: ChangeID, root: CRDTRoot, message: String? = nil, events: [AttachedChangeEvent] = []) {
         self.prevID = prevID
         self.nextID = prevID.next()
         self.root = root
         self.message = message
+        self.events = events
         self.operations = []
         self.delimiter = TimeTicket.Values.initialDelimiter
     }
@@ -44,7 +46,8 @@ class ChangeContext {
         let clone = ChangeContext(
             prevID: self.prevID,
             root: self.root.deepcopy(),
-            message: self.message
+            message: self.message,
+            events: self.events
         )
 
         clone.operations = self.operations
@@ -104,7 +107,8 @@ class ChangeContext {
             id: id,
             operations: self.operations,
             presenceChange: self.presenceChange,
-            message: self.message
+            message: self.message,
+            events: self.events
         )
     }
 

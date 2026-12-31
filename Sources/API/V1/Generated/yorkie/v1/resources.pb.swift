@@ -347,12 +347,33 @@ public struct Yorkie_V1_Change: Sendable {
   /// Clears the value of `presenceChange`. Subsequent reads from it will return its default value.
   public mutating func clearPresenceChange() {self._presenceChange = nil}
 
+  /// events are app-defined notices attached to this change. A server with the
+  /// "change-events" capability delivers each one through the project's event
+  /// webhook after the change is stored, and never stores or returns them.
+  public var events: [Yorkie_V1_ChangeEvent] = []
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _id: Yorkie_V1_ChangeID? = nil
   fileprivate var _presenceChange: Yorkie_V1_PresenceChange? = nil
+}
+
+/// ChangeEvent is an app-defined notice attached to a change.
+public struct Yorkie_V1_ChangeEvent: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var type: String = String()
+
+  /// payload is a JSON document, as text.
+  public var payload: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
 }
 
 /// ChangeDigest is the metadata of a stored change without its operations.
@@ -3215,7 +3236,7 @@ extension Yorkie_V1_ChangePack: SwiftProtobuf.Message, SwiftProtobuf._MessageImp
 
 extension Yorkie_V1_Change: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Change"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}message\0\u{1}operations\0\u{3}presence_change\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}message\0\u{1}operations\0\u{3}presence_change\0\u{1}events\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3227,6 +3248,7 @@ extension Yorkie_V1_Change: SwiftProtobuf.Message, SwiftProtobuf._MessageImpleme
       case 2: try { try decoder.decodeSingularStringField(value: &self.message) }()
       case 3: try { try decoder.decodeRepeatedMessageField(value: &self.operations) }()
       case 4: try { try decoder.decodeSingularMessageField(value: &self._presenceChange) }()
+      case 5: try { try decoder.decodeRepeatedMessageField(value: &self.events) }()
       default: break
       }
     }
@@ -3249,6 +3271,9 @@ extension Yorkie_V1_Change: SwiftProtobuf.Message, SwiftProtobuf._MessageImpleme
     try { if let v = self._presenceChange {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
     } }()
+    if !self.events.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.events, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -3257,6 +3282,42 @@ extension Yorkie_V1_Change: SwiftProtobuf.Message, SwiftProtobuf._MessageImpleme
     if lhs.message != rhs.message {return false}
     if lhs.operations != rhs.operations {return false}
     if lhs._presenceChange != rhs._presenceChange {return false}
+    if lhs.events != rhs.events {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension Yorkie_V1_ChangeEvent: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ChangeEvent"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}type\0\u{1}payload\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.type) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.payload) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.type.isEmpty {
+      try visitor.visitSingularStringField(value: self.type, fieldNumber: 1)
+    }
+    if !self.payload.isEmpty {
+      try visitor.visitSingularStringField(value: self.payload, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Yorkie_V1_ChangeEvent, rhs: Yorkie_V1_ChangeEvent) -> Bool {
+    if lhs.type != rhs.type {return false}
+    if lhs.payload != rhs.payload {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

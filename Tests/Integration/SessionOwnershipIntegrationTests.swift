@@ -60,6 +60,38 @@ final class SessionOwnershipIntegrationTests: XCTestCase {
         XCTAssertEqual((error as? YorkieError)?.code, .errClientNotActivated, "\(error)", file: file, line: line)
     }
 
+    // MARK: - activate
+
+    @MainActor
+    func test_an_activate_that_answers_after_another_one_succeeded_keeps_the_live_session() async throws {
+        // given - a second `activate()` succeeds, and a document is attached, while the first is in flight
+        let client = Client(self.rpcAddress, isMockingEnabled: true)
+        self.addTeardownBlock { try? await client.deactivate() }
+        let doc = Document(key: self.docKey)
+        let once = Once()
+        var liveID: ActorID?
+        client.setResponseHook(for: Methods.activateClient) { _ in
+            guard once.claim() else { return }
+            do {
+                try await client.activate()
+                liveID = client.id
+                try await client.attach(doc, [:], .manual)
+            } catch {
+                XCTFail("\(error)")
+            }
+        }
+
+        // when
+        try await client.activate()
+
+        // then - the late response does not replace the client id, so the document still syncs
+        XCTAssertNotNil(liveID)
+        XCTAssertEqual(client.id, liveID)
+        XCTAssertTrue(client.isActive)
+        try doc.update { root, _ in root.k = "v" }
+        try await client.sync(doc)
+    }
+
     // MARK: - attach
 
     @MainActor

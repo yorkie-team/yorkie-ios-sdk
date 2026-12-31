@@ -65,13 +65,19 @@ public struct Change {
     /// is never part of a pushed pack.
     private(set) var wasMintedAsPresencePatch: Bool
 
+    /// The app-defined events attached to this change, which the server delivers through the event
+    /// webhook and never returns. A change pulled from the server, and one an undo or a redo produced,
+    /// carries none.
+    private(set) var events: [AttachedChangeEvent]
+
     init(
         id: ChangeID,
         operations: [Operation],
         presenceChange: PresenceChange? = nil,
         message: String? = nil,
         isUndoRedo: Bool = false,
-        wasMintedAsPresencePatch: Bool = false
+        wasMintedAsPresencePatch: Bool = false,
+        events: [AttachedChangeEvent] = []
     ) {
         self.id = id
         self.operations = operations
@@ -79,6 +85,7 @@ public struct Change {
         self.message = message
         self.isUndoRedo = isUndoRedo
         self.wasMintedAsPresencePatch = wasMintedAsPresencePatch
+        self.events = events
     }
 
     /**
@@ -103,6 +110,14 @@ public struct Change {
      */
     mutating func markAsMintedAsPresencePatch() {
         self.wasMintedAsPresencePatch = true
+    }
+
+    /**
+     * `setEvents` replaces the events attached to this change. It is how a change read back from
+     * offline persistence regains the events it still has to push.
+     */
+    mutating func setEvents(_ events: [AttachedChangeEvent]) {
+        self.events = events
     }
 
     /**

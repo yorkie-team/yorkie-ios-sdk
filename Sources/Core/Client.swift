@@ -475,6 +475,9 @@ public class Client {
      * `ativate` activates this client. That is, it register itself to the server
      * and receives a unique ID from the server. The given ID is used to
      * distinguish different clients.
+     *
+     * If the server refuses the token, it asks `authTokenInjector` for a new one and sends the request
+     * once more. A second refusal, or an error from the injector, is thrown.
      */
     public func activate() async throws {
         guard self.isActive == false else {
@@ -482,24 +485,41 @@ public class Client {
         }
 
         if let authTokenInjector {
-            let token = try await authTokenInjector.getToken(reason: nil)
+            let token: String
+            do {
+                token = try await authTokenInjector.getToken(reason: nil)
+            } catch {
+                throw InjectorError.mark(error)
+            }
             self.authHeader.updateToken(token)
             self.authRefresh.tokenSetByActivation()
         }
 
+        // Set when the refused token was already dealt with (see `retryAfterTokenRefresh`), so the
+        // `catch` below does not ask the injector again.
+        let tokenRetryMark = TokenRetryMark()
         do {
             let activateRequest = ActivateClientRequest.with {
                 $0.clientKey = self.key
                 $0.metadata = self.metadata
             }
 
-            let activateResponse = await self.yorkieService.activateClient(
-                request: activateRequest,
-                headers: self.authHeader.makeHeader(self.key)
-            )
+            // There is no session to lose yet: nothing of it is set until `ActivateClient` answers.
+            let activateResponse = try await self.retryAfterTokenRefresh(assertSession: {}, mark: tokenRetryMark, send: {
+                await self.yorkieService.activateClient(
+                    request: activateRequest,
+                    headers: self.authHeader.makeHeader(self.key)
+                )
+            })
 
             guard activateResponse.error == nil, let message = activateResponse.message else {
                 throw self.handleErrorResponse(activateResponse.error, defaultMessage: "Unknown activate error")
+            }
+
+            // Another `activate()` succeeded while this one was waiting. Its session is live, and
+            // documents may be attached under its client id, so this answer must not replace it.
+            guard self.isActive == false else {
+                return
             }
 
             self.id = message.clientID
@@ -526,7 +546,9 @@ public class Client {
             Logger.debug("Client(\(self.key)) activated")
         } catch {
             Logger.error("Failed to request activate client(\(self.key)).")
-            try await self.handleConnectError(error)
+            if !tokenRetryMark.handled {
+                try await self.handleConnectError(error)
+            }
             throw error
         }
     }
@@ -678,7 +700,7 @@ public class Client {
         // knows the throw is not a connection error.
         var abandoned = false
         // Set when the attach's token refresh already dealt with the error it is about to throw (see
-        // ``retryAfterTokenRefresh(ownsSession:attaching:mark:send:)``), so the `catch` below does not
+        // ``retryAfterTokenRefresh(assertSession:mark:send:)``), so the `catch` below does not
         // pass it to `handleConnectError` and ask the injector a second time.
         let tokenRetryMark = TokenRetryMark()
         func assertSession() throws {
@@ -2056,10 +2078,14 @@ extension Client {
         // `Unavailable`, retries should be attempted following their guidelines.
         // Additionally, `Unknown` and `Canceled` are added separately as it
         // typically occurs when the server is stopped.
+        // `DeadlineExceeded` is a request that timed out (connect-swift reports `URLError.timedOut` as
+        // it). yorkie-js-sdk does not list it; without it one timed-out push stops the sync loop while
+        // the client stays active.
         if connectError.code == .canceled ||
             connectError.code == .unknown ||
             connectError.code == .resourceExhausted ||
-            connectError.code == .unavailable
+            connectError.code == .unavailable ||
+            connectError.code == .deadlineExceeded
         {
             return true
         }
@@ -2475,6 +2501,7 @@ public extension Client {
                 self.authRefresh.retryAt = 0
             }
         } catch {
+            InjectorError.mark(error)
             Logger.error("[AT] c:\"\(self.key)\" token refresh failed:", error: error)
             if generation > self.authRefresh.tokenGeneration, self.authRefresh.failures == failures {
                 self.authRefresh.failures = failures + 1
@@ -2991,19 +3018,18 @@ extension Client {
         }
     }
 
-    /// Records that the attach's token refresh already dealt with the error the attach is about to
-    /// throw: the injector's own rejection, which may be any error, and the resend's 401, which
+    /// Records that a call's token refresh already dealt with the error the call is about to throw: the injector's own rejection, which may be any error, and the resend's 401, which
     /// would otherwise ask the injector a second time through `handleConnectError`.
     final class TokenRetryMark {
         var handled = false
-        /// Whether this attach already asked the injector for a new token, so a later 401 (after a
+        /// Whether this call already asked the injector for a new token, so a later 401 (after a
         /// re-anchor resend) is thrown instead of asking it a second time.
         var refreshed = false
     }
 
     /// Sends the attach request with the document's pack, under ``pushWithPresenceBase(_:build:send:)``,
     /// and answers a 401 by refreshing the token and sending it once more
-    /// (``retryAfterTokenRefresh(ownsSession:attaching:mark:send:)``).
+    /// (``retryAfterTokenRefresh(assertSession:mark:send:)``).
     ///
     /// - Parameters:
     ///   - request: The attach request. Its change pack is set to the pack that was sent last.
@@ -3020,15 +3046,19 @@ extension Client {
     {
         let docKey = doc.getKey()
         var sent = request
-        let response = try await self.retryAfterTokenRefresh(ownsSession: ownsSession, attaching: doc, mark: retryMark) {
-            await self.pushWithPresenceBase(doc,
-                                            build: { Converter.toChangePack(pack: doc.createChangePack()) },
-                                            send: { pack in
-                                                sent.changePack = pack
-                                                return await self.yorkieService.attachDocument(request: sent,
-                                                                                               headers: self.authHeader.makeHeader(docKey))
-                                            })
-        }
+        let response = try await self.retryAfterTokenRefresh(
+            assertSession: { try self.assertOwnsSession(ownsSession, attaching: doc) },
+            mark: retryMark,
+            send: {
+                await self.pushWithPresenceBase(doc,
+                                                build: { Converter.toChangePack(pack: doc.createChangePack()) },
+                                                send: { pack in
+                                                    sent.changePack = pack
+                                                    return await self.yorkieService.attachDocument(request: sent,
+                                                                                                   headers: self.authHeader.makeHeader(docKey))
+                                                })
+            }
+        )
         request = sent
         return response
     }
@@ -3037,39 +3067,41 @@ extension Client {
     /// once more.
     ///
     /// A long-lived client replaces its token only when a request is refused, so an idle client, or
-    /// one whose device slept, carries an expired token into its next attach. Only the RPC is
-    /// resent: the store restore and the presence seeding before it are not idempotent. Resending is
-    /// safe because the server consults the auth webhook before it touches the document; on the
-    /// schema-rebind path the resend reuses what the first request wrote.
+    /// one whose device slept, carries an expired token into its next attach. `activate` asks for a
+    /// token right before it sends, but the injector can still hand over one the server refuses, such as
+    /// a cached token that has just expired.
+    ///
+    /// Only the RPC is resent: the store restore and the presence seeding before an attach are not
+    /// idempotent. Resending is safe. For an activation the server consults the auth webhook before it
+    /// registers the client, and for an attach before it touches the document; on the schema-rebind path
+    /// the resend reuses what the first request wrote.
     ///
     /// The session is checked before the refresh and again before the resend. The injector's
     /// rejection and a second 401 are marked in `mark` so the caller does not hand them to
     /// ``handleConnectError(_:inRetryLoop:ownsSession:)`` again.
     ///
     /// - Parameters:
-    ///   - ownsSession: The attach's session check.
-    ///   - doc: The document being attached.
+    ///   - assertSession: Throws when the session the call was made in is no longer current.
     ///   - mark: Records the errors this method has handled.
-    ///   - send: Sends the attach request.
+    ///   - send: Sends the request.
     /// - Returns: The response of the last send.
-    /// - Throws: The injector's error, or `errClientNotActivated` when the session was lost.
-    func retryAfterTokenRefresh(ownsSession: @MainActor () -> Bool,
-                                attaching doc: Document,
-                                mark: TokenRetryMark,
-                                send: () async -> ResponseMessage<Yorkie_V1_AttachDocumentResponse>) async throws
-        -> ResponseMessage<Yorkie_V1_AttachDocumentResponse>
+    /// - Throws: The injector's error, or what `assertSession` throws.
+    func retryAfterTokenRefresh<Response>(assertSession: @MainActor () throws -> Void,
+                                          mark: TokenRetryMark,
+                                          send: () async -> ResponseMessage<Response>) async throws
+        -> ResponseMessage<Response>
     {
         let first = await send()
         guard self.authTokenInjector != nil, self.isUnauthenticated(first.error) else {
             return first
         }
-        // A 401 after this attach already refreshed (the re-anchor resend) is the answer.
+        // A 401 after this call already refreshed (the re-anchor resend) is the answer.
         if mark.refreshed {
             mark.handled = true
             return first
         }
 
-        try self.assertOwnsSession(ownsSession, attaching: doc)
+        try assertSession()
         mark.refreshed = true
         do {
             let reason = first.error.flatMap { errorMetadataOf(error: $0)["reason"] }
@@ -3078,7 +3110,7 @@ extension Client {
             mark.handled = true
             throw error
         }
-        try self.assertOwnsSession(ownsSession, attaching: doc)
+        try assertSession()
 
         let second = await send()
         if self.isUnauthenticated(second.error) {

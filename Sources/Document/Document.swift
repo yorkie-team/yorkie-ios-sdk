@@ -180,6 +180,11 @@ public class Document: Attachable {
     /// this client. See ``PresenceBaseState`` and `Document+PresenceBase.swift`.
     var presenceBase = PresenceBaseState()
 
+    /// Whether the last pack the server returned advertised the `change-events` capability. A server
+    /// without it drops a change's events silently, so an update with events is refused unless this is
+    /// set. See ``supportsChangeEvents``.
+    var changeEventsSupported = false
+
     /// The server-assigned document id recorded after a successful attach via
     /// ``setDocID(_:)``. Persisted by ``toBytes()`` so a restored offline session can
     /// compare it against the id the server returns on re-attach: a mismatch means the
@@ -245,17 +250,29 @@ public class Document: Attachable {
         self.internalHistory = History(maxDepth: opts.maxUndoDepth >= 1 ? opts.maxUndoDepth : maxUndoRedoStackDepth)
     }
 
-    /**
-     * `update` executes the given updater to update this document.
-     */
-    public func update(
-        _ updater: (_ root: JSONObject, _ presence: inout Presence) throws -> Void,
-        _ message: String? = nil
-    ) throws {
+    /// Executes the given updater to update this document, with a message and app-defined events.
+    ///
+    /// A server with the `change-events` capability delivers the events through the project's event
+    /// webhook once it stores the change; check ``supportsChangeEvents`` first. Events are validated,
+    /// and the capability checked, before the updater runs, so a refused call leaves the document
+    /// untouched. Undoing or redoing the change does not send them again.
+    ///
+    /// Delivery is best effort. The capability is checked when the change is made, not when it is
+    /// pushed: if the server loses it in between (a downgrade, or a mixed cluster during a rollout),
+    /// the queued events are dropped silently.
+    ///
+    /// - Parameters:
+    ///   - updater: The closure that edits the document.
+    ///   - options: The message and the events of the change.
+    /// - Throws: ``YorkieError`` with `errInvalidArgument` when an event breaks a limit or the updater
+    ///   recorded no change to carry the events, `errNotAttached` when the document is not attached, or
+    ///   `errUnimplemented` when the server does not deliver events. Also what the updater throws.
+    public func update(_ updater: (_ root: JSONObject, _ presence: inout Presence) throws -> Void, _ options: UpdateOptions) throws {
         guard self.status != .removed else {
             throw YorkieError(code: .errDocumentRemoved, message: "\(self) is removed.")
         }
         try self.ensureMintable("Update")
+        let events = try self.prepareChangeEvents(options.events)
 
         guard let actorID = self.actorID else {
             throw YorkieError(code: .errUnexpected, message: "actor ID is null.")
@@ -263,11 +280,7 @@ public class Document: Attachable {
 
         // 01. Update the clone object and create a change.
         let clone = self.cloned
-        let context = ChangeContext(
-            prevID: self.changeID,
-            root: clone.root,
-            message: message
-        )
+        let context = ChangeContext(prevID: self.changeID, root: clone.root, message: options.message, events: events)
 
         let proxy = JSONObject(target: clone.root.object, context: context)
 
@@ -333,6 +346,11 @@ public class Document: Attachable {
         if !context.isPresenceOnlyChange, self.maxSizeLimit > 0, self.maxSizeLimit < size {
             self.clone = nil
             throw YorkieError(code: .errDocumentSizeExceedsLimit, message: "document size exceeded: \(size) > \(self.maxSizeLimit)")
+        }
+
+        if !events.isEmpty, !context.hasChange {
+            self.clone = nil
+            throw AttachedChangeEvent.noChangeError
         }
 
         // 02. Update the root object and presences from changes.
@@ -847,6 +865,11 @@ public class Document: Attachable {
         // everything it interpolates must be metadata: the key, the checkpoint, and an error
         // that (per `Change.execute` / `applyChange`) names the change and the operation by
         // type and ticket only -- never an operation's payload.
+        //
+        // The change-events capability is learned before applying: applying notifies subscribers, and
+        // one of them may call `update` with events, so it must see this pack's answer rather than the
+        // last one. A pack that fails to apply leaves the previous answer in place.
+        let previousChangeEventsSupported = self.learnChangeEventsCapability(pack)
         do {
             if hasSnapshot, let snapshot = pack.getSnapshot(), let versionVector = pack.getVersionVector() {
                 try self.applySnapshot(pack.getCheckpoint().getServerSeq(), versionVector, snapshot, clientSeq)
@@ -857,6 +880,7 @@ public class Document: Attachable {
                 self.removePushedLocalChanges(clientSeq: clientSeq)
             }
         } catch {
+            self.changeEventsSupported = previousChangeEventsSupported
             Logger.error("[Document] \"\(self.key)\" cannot apply the pack at checkpoint \(self.checkpoint.toTestString); " +
                 "the server will redeliver it until this is resolved: \(error)")
             throw error
@@ -913,6 +937,7 @@ public class Document: Attachable {
         // change. Skipping the heal here would leave a document in PushOnly/SyncOff patching into
         // the void for as long as it stays there.
         let needsHeal = self.learnPresenceCapability(pack)
+        self.learnChangeEventsCapability(pack)
 
         self.removePushedLocalChanges(clientSeq: Int64(clientSeq))
         self.checkpoint.forward(other: Checkpoint(serverSeq: self.checkpoint.getServerSeq(), clientSeq: clientSeq))
