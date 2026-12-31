@@ -8,7 +8,7 @@ This file was reconstructed from the project's [GitHub Releases](https://github.
 
 ## [v0.7.33] - 2026-12-30
 
-> **Behavioural change — `activate()` recovers from a refused token by itself.** When the server refuses the token, `activate()` now asks `authTokenInjector` for a new one and sends the request once more, as `attach` has done since 0.7.30. It throws only if the second token is refused too, or if the injector fails. An app that called `activate()` again after a 401 can drop that.
+> **Behavioural change — `activate()` recovers from a refused token by itself.** When the server refuses the token, `activate()` now asks `authTokenInjector` for a new one and sends the request once more, as `attach` has done since 0.7.30. A second refusal, or an error from the injector, is thrown, and so is any other failure of either request, such as a lost connection. An app that called `activate()` again after a 401 can drop that.
 
 > **Not ported.** The React provider recovery of yorkie-js-sdk#1595, the `<yorkie-presence>` icons (yorkie-js-sdk#1591) and the examples (yorkie-js-sdk#1590) are JS-only and touch no SDK source. The devtools changes (yorkie-js-sdk#1592, yorkie-js-sdk#1597) are not ported either: they rework the browser panel and how the JS SDK records for it, and the iOS recorder keeps its current behaviour, dropping the oldest events once a recording is full.
 
